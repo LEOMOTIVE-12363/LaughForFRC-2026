@@ -1,6 +1,6 @@
-# FRC 手动代码：六轮差速 + Dumper（收球 / 发射）
+# LaughForFRC-2026 · FRC 12363 LEOMOTIVE
 
-Java + WPILib 命令式框架 + Phoenix 6（Kraken X60 / TalonFX）。
+FRC 手动代码：六轮差速 + Dumper（收球 / 发射）。Java + WPILib 2026 命令式框架 + Phoenix 6（底盘 Kraken X60、机构 Kraken X44，均为 TalonFX）。
 
 ```
 src/main/java/frc/robot/
@@ -8,12 +8,15 @@ src/main/java/frc/robot/
 ├── Robot.java                   生命周期，每 20ms 跑 CommandScheduler
 ├── RobotContainer.java          ★ 装配子系统 + 绑定按键 + 自动选择器
 ├── Constants.java               ★ 所有 CAN ID / 方向 / 速度 / PID 集中在这
+├── Tunables.java                Elastic 面板可实时改的参数（重启回默认值）
 ├── auto/
 │   ├── RecordedPath.java        录制数据 + 存读 CSV + 插值
 │   ├── PathRecorder.java        按一下开始录、再按一下存盘
 │   └── PlayRecordingCommand.java 回放
 ├── commands/
 │   └── AutoRoutines.java        自动的雏形，成套动作
+├── dashboard/
+│   └── DebugDashboard.java      Elastic 调试面板的数据源（第 8 节）
 └── subsystems/
     ├── DriveSubsystem.java      差速驱动 + 编码器距离/角度闭环
     └── DumperSubsystem.java     intake + 2 feed + 主 roller（板载速度环）
@@ -53,8 +56,9 @@ src/main/java/frc/robot/
 | 录制 | 按一下 **↓** | 开始 / 停止录制，整段存到当前这条 |
 | 调试收球 | **A** | 收 0.4 秒后自动停（一个人也能测） |
 
-**预起速和发射的配合**：X 开启后，按 RT 打完一发松手，飞轮会**继续保持在发射转速**，
-下一发不用重新加速；按 X 或 B 才真正停下来。这是刻意的，比赛中能省 1 秒多。
+**预起速和发射的配合**：X 开启后，按 RT 打完一发松手，飞轮会**回落到怠速 `kPreSpinRps`**
+（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；按 X 或 B 才真正停下来。
+想让预起速直接保持发射转速，把 `kPreSpinRps` 设成和 `kShooterRps` 一样。
 
 **换头（LB）**：按一下，前后和转向同时镜像，等同于驾驶员站到车的另一头；再按一下翻回来。
 当前状态在 Elastic 的 `/Drive/Flipped` 里可见。**每次 teleop 开始会自动复位成正向**，
@@ -104,7 +108,7 @@ Test 模式里给单颗电机 +0.1 输出，看转向是否符合"收球往里�
 
 ```java
 config.Slot0.kS = 0.15;   // 起转死区补偿（伏特）
-config.Slot0.kV = 0.12;   // 12V / 空载最高转速(rps)
+config.Slot0.kV = 0.093;  // 12V / 空载最高转速(rps)，Kraken X44 约 129 rps
 config.Slot0.kP = 0.35;   // 只留 P 修残差，先不要 I 和 D
 config.Feedback.SensorToMechanismRatio = kShooterGearRatio;
 
@@ -239,6 +243,8 @@ public Command myAuto() {
 CSV 每行 6 列：`t,left,right,intake,feed,shooter`。
 
 仿真是桌面环境，录制文件会落在项目根目录，方便你在没有机器人时先把流程跑通。
+注意本仓库的 `build.gradle` 目前是 `includeDesktopSupport = false`，Gradle 里**没有**
+`simulateJava` 任务；要仿真得先把它改成 `true`。
 
 想把录好的路径存进仓库：用 WinSCP / FileZilla 连 `10.TE.AM.2`（用户名 `lvuser`、密码空），
 把文件拷到 `src/main/deploy/`，提交。以后部署代码就自动带着这条路径。
@@ -356,3 +362,10 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
   频繁顶 120A 主断路器再往上加。
 - 任何 `stopAll()` 只停机构，**不停底盘**——底盘由摇杆控制，这是有意的：
   比赛中不要让一个按键把车锁死。
+
+---
+
+## 11. 许可与致谢
+
+- 本仓库的代码与文档采用 [MIT License](LICENSE)
+- 机器人框架基于 [WPILib](https://wpilib.org/)（BSD-3-Clause，见 [WPILib-License.md](WPILib-License.md)）；源自 WPILib 及其模板的文件仍遵循该许可，版权声明予以保留
