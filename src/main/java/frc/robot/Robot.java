@@ -34,7 +34,7 @@ public class Robot extends TimedRobot {
     m_robotContainer.onAutoInit();
     m_autonomousCommand = m_robotContainer.getAutonomousCommand();
     if (m_autonomousCommand != null) {
-      // 2026 起 Command.schedule() 已弃用，统一走 scheduler
+      // Command.schedule() 已弃用，统一走 scheduler
       CommandScheduler.getInstance().schedule(m_autonomousCommand);
     }
   }

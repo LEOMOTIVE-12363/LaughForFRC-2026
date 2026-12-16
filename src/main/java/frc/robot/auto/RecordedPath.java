@@ -3,8 +3,10 @@ package frc.robot.auto;
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.Filesystem;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -18,7 +20,7 @@ import java.util.Locale;
  * <p>代价是开环：电量、地面、轮胎磨损变了，轨迹就会偏。同一天、同一块电池最准。
  *
  * <p>飞轮存的不是占空比，而是<b>目标转速</b>（rps）：回放时仍然走速度环，
- * 并且送球前会再等一次"到速"，所以电池弱也不会把球打软。
+ * 并且送球前会再等一次"到速"（见 {@link RecordedReplayPlayer}），所以电池弱也不会把球打软。
  */
 public final class RecordedPath {
 
@@ -95,8 +97,7 @@ public final class RecordedPath {
     }
     if (t >= m_times[n - 1]) {
       int last = n - 1;
-      return new Sample(
-          m_left[last], m_right[last], m_intake[last], m_feed[last], m_shooter[last]);
+      return new Sample(m_left[last], m_right[last], m_intake[last], m_feed[last], m_shooter[last]);
     }
 
     // 二分找 t 落在哪两帧之间
@@ -147,20 +148,31 @@ public final class RecordedPath {
   /**
    * 优先读 deploy 里的（提交进仓库的那份），没有再读机器人上录的那份。
    *
-   * <p>返回 null 表示这个槽位两边都没有——还没录过。
+   * <p>返回 null 表示这个槽位没有可用的路径：两边都没有文件、读不出来、或者文件里一帧都没有。
    */
   public static RecordedPath loadDefault(int slot) {
-    try {
-      if (Files.exists(deployPath(slot))) {
-        return load(deployPath(slot));
-      }
-      if (Files.exists(writePath(slot))) {
-        return load(writePath(slot));
-      }
-    } catch (IOException e) {
-      DriverStation.reportError("读取录制路径失败: " + e.getMessage(), false);
+    return loadDefault(deployPath(slot), writePath(slot));
+  }
+
+  /** {@link #loadDefault(int)} 的本体，文件路径直接给进来，方便单测。 */
+  public static RecordedPath loadDefault(Path deployFile, Path recordedFile) {
+    RecordedPath deployed = tryLoad(deployFile);
+    return deployed != null ? deployed : tryLoad(recordedFile);
+  }
+
+  /** 文件不存在、读不出来、或者一帧都没有，都返回 null。 */
+  private static RecordedPath tryLoad(Path file) {
+    if (!Files.exists(file)) {
+      return null;
     }
-    return null;
+    try {
+      RecordedPath path = load(file);
+      // deploy 里那份可能只是个空壳，读不出帧就当没有，让调用方接着找下一处
+      return path.size() == 0 ? null : path;
+    } catch (IOException e) {
+      DriverStation.reportError("读取录制路径失败 (" + file + "): " + e.getMessage(), false);
+      return null;
+    }
   }
 
   public static RecordedPath load(Path file) throws IOException {
@@ -202,6 +214,16 @@ public final class RecordedPath {
               m_feed[i],
               m_shooter[i]));
     }
-    Files.writeString(file, sb.toString());
+
+    // 先写临时文件、再原子替换：写到一半断电，坏的只是临时文件，
+    // 上一次录好的那条不会变成半截
+    Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+    Files.writeString(tmp, sb.toString());
+    try {
+      Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    } catch (AtomicMoveNotSupportedException e) {
+      // 个别文件系统不支持原子替换，退回普通覆盖
+      Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+    }
   }
 }

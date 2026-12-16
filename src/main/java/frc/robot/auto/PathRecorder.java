@@ -15,8 +15,9 @@ import java.util.List;
 /**
  * "自己开一圈，就是自动"的录制器。
  *
- * <p>工作方式：按一下 Back 开始录，正常开车，再按一下 Back 停止并把
- * {@code /home/lvuser/auto_recording.csv} 写盘。之后在自动里选 "Recorded Path" 就会重放。
+ * <p>工作方式：teleop 里按一下十字键 ↓ 开始录，正常开车，再按一下 ↓ 停止并把
+ * {@code /home/lvuser/auto_recording_<槽位>.csv} 写盘（槽位用十字键 ←/↑/→ 选）。
+ * 之后在自动里选 "Recorded (D-pad)" 就会重放十字键当前选中的那一条。
  *
  * <p>它只采样、不驱动机器人，所以不需要占用底盘子系统，开着的时候手动驾驶完全正常。
  */
@@ -25,15 +26,15 @@ public class PathRecorder extends SubsystemBase {
   /** 自动阶段只有 15 秒，录再长也没意义。 */
   private static final double kMaxRecordSeconds = 15.0;
 
+  /** 槽位数量：十字键左/上/右分别对应 1/2/3。 */
+  public static final int kSlots = 3;
+
   private final DriveSubsystem m_drive;
   private final DumperSubsystem m_dumper;
   private final List<double[]> m_frames = new ArrayList<>();
 
-  /** 槽位数量：十字键左/上/右分别对应 1/2/3。 */
-  public static final int kSlots = 3;
-
   private boolean m_recording = false;
-  private double m_startTime = 0;
+  private double m_startTime = 0.0;
   private int m_savedFrames = 0;
   private int m_slot = 1;
 
@@ -143,8 +144,7 @@ public class PathRecorder extends SubsystemBase {
       }
     }
 
-    double elapsedNow =
-        m_recording ? Timer.getFPGATimestamp() - m_startTime : 0.0;
+    double elapsedNow = m_recording ? Timer.getFPGATimestamp() - m_startTime : 0.0;
     m_recordingPub.set(m_recording);
     m_elapsedPub.set(elapsedNow);
     m_framesPub.set(m_recording ? m_frames.size() : m_savedFrames);

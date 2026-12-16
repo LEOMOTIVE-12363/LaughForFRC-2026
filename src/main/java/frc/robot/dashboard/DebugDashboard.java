@@ -1,5 +1,6 @@
 package frc.robot.dashboard;
 
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.networktables.BooleanPublisher;
 import edu.wpi.first.networktables.DoubleEntry;
 import edu.wpi.first.networktables.DoublePublisher;
@@ -56,8 +57,7 @@ public class DebugDashboard extends SubsystemBase {
   private final DoubleEntry m_feedDuty = doubleEntry("Dumper/FeedDuty", Tunables.feedDuty);
   private final DoubleEntry m_intakeDuty = doubleEntry("Dumper/IntakeDuty", Tunables.intakeDuty);
 
-  public DebugDashboard(
-      DriveSubsystem drive, DumperSubsystem dumper, PathRecorder recorder) {
+  public DebugDashboard(DriveSubsystem drive, DumperSubsystem dumper, PathRecorder recorder) {
     m_drive = drive;
     m_dumper = dumper;
     m_recorder = recorder;
@@ -73,6 +73,16 @@ public class DebugDashboard extends SubsystemBase {
 
   private static DoubleEntry doubleEntry(String name, double defaultValue) {
     return NetworkTableInstance.getDefault().getDoubleTopic(PREFIX + name).getEntry(defaultValue);
+  }
+
+  /** 面板抄回来的值非法（NaN / 无穷大）就保留代码里的上一个值。 */
+  static double finiteOrDefault(double value, double fallback) {
+    return Double.isFinite(value) ? value : fallback;
+  }
+
+  /** 出力类再限制到 0~1，防止手滑填出反向或超限的输出。 */
+  static double dutyOrDefault(double value, double fallback) {
+    return MathUtil.clamp(finiteOrDefault(value, fallback), 0.0, 1.0);
   }
 
   @Override
@@ -93,10 +103,12 @@ public class DebugDashboard extends SubsystemBase {
     m_autoSlot.set(m_recorder.getSlot());
 
     // ---- 可改参数：从面板抄回代码 ----
-    Tunables.shooterRps = m_normalRps.get(Tunables.shooterRps);
-    Tunables.ejectRps = m_ejectRps.get(Tunables.ejectRps);
-    Tunables.preSpinRps = m_idleRps.get(Tunables.preSpinRps);
-    Tunables.feedDuty = m_feedDuty.get(Tunables.feedDuty);
-    Tunables.intakeDuty = m_intakeDuty.get(Tunables.intakeDuty);
+    // 面板上手滑填错（NaN、无穷大）不进电机，沿用上一个合法值；出力类再限制到 0~1
+    Tunables.shooterRps =
+        finiteOrDefault(m_normalRps.get(Tunables.shooterRps), Tunables.shooterRps);
+    Tunables.ejectRps = finiteOrDefault(m_ejectRps.get(Tunables.ejectRps), Tunables.ejectRps);
+    Tunables.preSpinRps = finiteOrDefault(m_idleRps.get(Tunables.preSpinRps), Tunables.preSpinRps);
+    Tunables.feedDuty = dutyOrDefault(m_feedDuty.get(Tunables.feedDuty), Tunables.feedDuty);
+    Tunables.intakeDuty = dutyOrDefault(m_intakeDuty.get(Tunables.intakeDuty), Tunables.intakeDuty);
   }
 }

@@ -11,7 +11,6 @@ import com.ctre.phoenix6.signals.NeutralModeValue;
 import edu.wpi.first.networktables.BooleanPublisher;
 import edu.wpi.first.networktables.DoublePublisher;
 import edu.wpi.first.networktables.NetworkTableInstance;
-import edu.wpi.first.wpilibj.Timer;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
@@ -40,13 +39,26 @@ public class DumperSubsystem extends SubsystemBase {
   private final TalonFX m_feedFollower = new TalonFX(Constants.Dumper.kFeedFollowerId);
   private final TalonFX m_shooter = new TalonFX(Constants.Dumper.kShooterId);
 
-  private final DutyCycleOut m_intakeOut = new DutyCycleOut(0);
-  private final DutyCycleOut m_feedOut = new DutyCycleOut(0);
-  private final DutyCycleOut m_shooterOut = new DutyCycleOut(0);
-  private final VelocityVoltage m_shooterVelocity = new VelocityVoltage(0);
+  private final DutyCycleOut m_intakeOut = new DutyCycleOut(0.0);
+  private final DutyCycleOut m_feedOut = new DutyCycleOut(0.0);
+  private final DutyCycleOut m_shooterOut = new DutyCycleOut(0.0);
+  private final VelocityVoltage m_shooterVelocity = new VelocityVoltage(0.0);
+
+  /**
+   * feed 跟随电机的请求。
+   *
+   * <p>存下来是为了每个周期重发：follower 单独掉电重启后会丢失控制请求，
+   * 不重发的话它就一直不转，直到重启机器人程序。
+   */
+  private final Follower m_feedFollowerRequest =
+      new Follower(
+          Constants.Dumper.kFeedLeaderId,
+          Constants.Dumper.kFeedFollowerOpposed
+              ? MotorAlignmentValue.Opposed
+              : MotorAlignmentValue.Aligned);
 
   /** 当前目标转速，0 表示没在要求加速。 */
-  private double m_targetRps = 0;
+  private double m_targetRps = 0.0;
 
   /**
    * 发射"已上速"锁存。
@@ -57,15 +69,9 @@ public class DumperSubsystem extends SubsystemBase {
   private boolean m_feedLatched = false;
 
   /** 最近一次下发的机构输出，录制自动路径时需要读取。 */
-  private double m_lastIntakeDuty = 0;
+  private double m_lastIntakeDuty = 0.0;
 
-  private double m_lastFeedDuty = 0;
-
-  /** 回放录像时，本次发射开始等速的时刻（秒）；-1 表示没在等。 */
-  private double m_recordedSpinUpStart = -1;
-
-  /** 回放录像时，本次发射是否已经放行送球。 */
-  private boolean m_recordedFeedArmed = false;
+  private double m_lastFeedDuty = 0.0;
 
   /** 预起速开关：X 键切换，开启后飞轮保持空转，随时可以喂球。 */
   private boolean m_preSpin = false;
@@ -84,14 +90,6 @@ public class DumperSubsystem extends SubsystemBase {
     configureIntake();
     configureFeed();
     configureShooter();
-
-    // 跟随电机只设置一次：之后 leader 收到什么，follower 就跟着输出什么
-    m_feedFollower.setControl(
-        new Follower(
-            m_feedLeader.getDeviceID(),
-            Constants.Dumper.kFeedFollowerOpposed
-                ? MotorAlignmentValue.Opposed
-                : MotorAlignmentValue.Aligned));
 
     stopAll();
   }
@@ -113,8 +111,9 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   private void configureIntake() {
-    m_intake.getConfigurator().apply(
-        baseConfig(Constants.Dumper.kIntakeInverted, NeutralModeValue.Brake));
+    m_intake
+        .getConfigurator()
+        .apply(baseConfig(Constants.Dumper.kIntakeInverted, NeutralModeValue.Brake));
     // 仪表盘要显示实时转速，默认 4 Hz 太卡
     m_intake.getVelocity().setUpdateFrequency(20);
   }
@@ -193,8 +192,8 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   public void stopIntake() {
-    setIntake(0);
-    setFeed(0);
+    setIntake(0.0);
+    setFeed(0.0);
   }
 
   // ------------------------------------------------------------------
@@ -228,7 +227,7 @@ public class DumperSubsystem extends SubsystemBase {
     if (!m_feedLatched && isShooterAtSpeed()) {
       m_feedLatched = true;
     }
-    setFeed(m_feedLatched ? feedDuty : 0);
+    setFeed(m_feedLatched ? feedDuty : 0.0);
   }
 
   public double getShooterRps() {
@@ -251,8 +250,8 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   private void stopShooterOnly() {
-    m_targetRps = 0;
-    m_shooter.setControl(m_shooterOut.withOutput(0));
+    m_targetRps = 0.0;
+    m_shooter.setControl(m_shooterOut.withOutput(0.0));
   }
 
   // ------------------------------------------------------------------
@@ -260,37 +259,22 @@ public class DumperSubsystem extends SubsystemBase {
   // ------------------------------------------------------------------
 
   /**
-   * 按录像里的机构状态驱动。
+   * 按录像里的机构状态驱动，自己不做判断。
    *
-   * <p>feed 不是照搬录像里的占空比：录像里"开始送球"只是一个时间点，
-   * 回放时仍然要求飞轮先到速（超过 {@code kRecordedSpinUpTimeoutSec} 才放行），
-   * 这样电池电压偏低时也不会打软。
+   * <p>"等飞轮到速再送球"的门在 {@link frc.robot.auto.RecordedReplayPlayer} 里，
+   * 由它决定每一拍放录像里的哪一帧；这里只负责把结果下发给电机。
    */
   public void applyRecorded(double intakeDuty, double feedDuty, double shooterRps) {
     setIntake(intakeDuty);
 
+    m_targetRps = shooterRps;
     if (shooterRps == 0) {
-      m_targetRps = 0;
-      m_recordedSpinUpStart = -1;
-      m_recordedFeedArmed = false;
-      m_shooter.setControl(m_shooterOut.withOutput(0));
+      m_shooter.setControl(m_shooterOut.withOutput(0.0));
     } else {
-      m_targetRps = shooterRps;
       m_shooter.setControl(m_shooterVelocity.withVelocity(shooterRps));
-
-      if (m_recordedSpinUpStart < 0) {
-        m_recordedSpinUpStart = Timer.getFPGATimestamp();
-      }
-      if (!m_recordedFeedArmed
-          && (isShooterAtSpeed()
-              || Timer.getFPGATimestamp() - m_recordedSpinUpStart
-                  >= Constants.Dumper.kRecordedSpinUpTimeoutSec)) {
-        m_recordedFeedArmed = true;
-      }
     }
 
-    boolean readyToFeed = shooterRps == 0 || m_recordedFeedArmed;
-    setFeed(feedDuty > 0 && !readyToFeed ? 0 : feedDuty);
+    setFeed(feedDuty);
   }
 
   // ------------------------------------------------------------------
@@ -327,8 +311,8 @@ public class DumperSubsystem extends SubsystemBase {
 
   private void endEject() {
     m_feedLatched = false;
-    setFeed(0);
-    setIntake(0);
+    setFeed(0.0);
+    setIntake(0.0);
     if (m_preSpin) {
       beginSpinUp();
     } else {
@@ -343,12 +327,10 @@ public class DumperSubsystem extends SubsystemBase {
   public void stopAll() {
     m_feedLatched = false;
     m_preSpin = false;
-    m_targetRps = 0;
-    m_recordedSpinUpStart = -1;
-    m_recordedFeedArmed = false;
-    setIntake(0);
-    setFeed(0);
-    m_shooter.setControl(m_shooterOut.withOutput(0));
+    m_targetRps = 0.0;
+    setIntake(0.0);
+    setFeed(0.0);
+    m_shooter.setControl(m_shooterOut.withOutput(0.0));
   }
 
   /** 卡球：intake 和 feed 一起反转把球吐出来。 */
@@ -372,7 +354,7 @@ public class DumperSubsystem extends SubsystemBase {
         .finallyDo(
             () -> {
               m_feedLatched = false;
-              setFeed(0);
+              setFeed(0.0);
               if (m_preSpin) {
                 beginSpinUp();
               } else {
@@ -408,6 +390,9 @@ public class DumperSubsystem extends SubsystemBase {
 
   @Override
   public void periodic() {
+    // 每周期重发跟随请求：follower 单独重启后会丢失控制请求，不重发它就不再跟随
+    m_feedFollower.setControl(m_feedFollowerRequest);
+
     m_rpsPub.set(getShooterRps());
     m_targetPub.set(m_targetRps);
     m_atSpeedPub.set(isShooterAtSpeed());

@@ -76,6 +76,14 @@ public final class Constants {
 
     /** 自动时最大输出，先留一点余量，别一上来就满输出打滑。 */
     public static final double kAutoMaxOutput = 0.8;
+
+    /**
+     * 自动里走一段距离、或原地转一次角度的最长时间（秒）。
+     *
+     * <p>到不了设定点（被挡住、打滑）就停下，接着跑后面的动作，不让整段自动挂死。
+     * 正常情况下走不到这个时间；实车上如果够不着设定点的动作太多，再按实际调整。
+     */
+    public static final double kAutoMoveTimeoutSec = 8.0;
   }
 
   /**
@@ -155,10 +163,12 @@ public final class Constants {
     public static final double kShooterToleranceRps = 3.0;
 
     /**
-     * 回放整段录像时，等飞轮到速的最长时间（秒）。
+     * 回放整段录像时，等飞轮到速的最长时间（秒）。每次目标转速往上跳（比如 怠速 -> 发射）
+     * 都重新计时。
      *
      * <p>到速就立刻送球；超过这个时间即使还没到速也送，避免整段卡死。
-     * 电量弱、飞轮起转慢的时候把它调大（比如 2.5），可以少打软球。
+     * 等速的时候机构的时间轴原地等，到速之后这一发完整放出来，所以调大它只是多等一会儿，
+     * 不会把送球截短。电量弱、飞轮起转慢的时候把它调大（比如 2.5），可以少打软球。
      */
     public static final double kRecordedSpinUpTimeoutSec = 2.0;
 

@@ -28,12 +28,12 @@ public class DriveSubsystem extends SubsystemBase {
   private final TalonFX m_right = new TalonFX(Constants.Drive.kRightMotorId);
 
   // 复用控制请求对象，避免每 20ms 分配新对象（GC 对 20ms 周期很敏感）
-  private final DutyCycleOut m_leftOut = new DutyCycleOut(0);
-  private final DutyCycleOut m_rightOut = new DutyCycleOut(0);
+  private final DutyCycleOut m_leftOut = new DutyCycleOut(0.0);
+  private final DutyCycleOut m_rightOut = new DutyCycleOut(0.0);
 
   // 最近一次实际下发的输出（-1~1），录制自动路径时按这个存
-  private double m_lastLeftOutput = 0;
-  private double m_lastRightOutput = 0;
+  private double m_lastLeftOutput = 0.0;
+  private double m_lastRightOutput = 0.0;
 
   /**
    * 换头：驾驶方向翻转。
@@ -45,11 +45,9 @@ public class DriveSubsystem extends SubsystemBase {
 
   // 自动用的左右位置环，输出是占空比（-1~1）
   private final PIDController m_leftPid =
-      new PIDController(
-          Constants.Drive.kAutoKp, Constants.Drive.kAutoKi, Constants.Drive.kAutoKd);
+      new PIDController(Constants.Drive.kAutoKp, Constants.Drive.kAutoKi, Constants.Drive.kAutoKd);
   private final PIDController m_rightPid =
-      new PIDController(
-          Constants.Drive.kAutoKp, Constants.Drive.kAutoKi, Constants.Drive.kAutoKd);
+      new PIDController(Constants.Drive.kAutoKp, Constants.Drive.kAutoKi, Constants.Drive.kAutoKd);
 
   private final DoublePublisher m_leftPub =
       NetworkTableInstance.getDefault().getDoubleTopic("/Drive/LeftMeters").publish();
@@ -179,7 +177,7 @@ public class DriveSubsystem extends SubsystemBase {
   }
 
   public void stop() {
-    applyOutputs(0, 0);
+    applyOutputs(0.0, 0.0);
   }
 
   // ------------------------------------------------------------------
@@ -187,8 +185,8 @@ public class DriveSubsystem extends SubsystemBase {
   // ------------------------------------------------------------------
 
   public void resetEncoders() {
-    m_left.setPosition(0);
-    m_right.setPosition(0);
+    m_left.setPosition(0.0);
+    m_right.setPosition(0.0);
   }
 
   public double getLeftPositionMeters() {
@@ -237,6 +235,9 @@ public class DriveSubsystem extends SubsystemBase {
    *
    * <p>用左右两侧独立的位置环，所以走偏了不会自我修正——六轮差速本来就会因为
    * 轮子打滑而跑偏。要做直线纠偏，需要加陀螺仪做航向闭环。
+   *
+   * <p>超过 {@code kAutoMoveTimeoutSec} 还没到点（被挡住、打滑）就停下结束，
+   * 让后面的动作接着跑，不让整段自动挂死。
    */
   public Command driveDistance(double meters) {
     return Commands.sequence(
@@ -249,7 +250,9 @@ public class DriveSubsystem extends SubsystemBase {
                   m_rightPid.setSetpoint(meters);
                 },
                 this),
-            Commands.run(this::updatePositionLoop, this).until(this::atPositionSetpoint))
+            Commands.run(this::updatePositionLoop, this)
+                .until(this::atPositionSetpoint)
+                .withTimeout(Constants.Drive.kAutoMoveTimeoutSec))
         .finallyDo(this::stop)
         .withName("DriveDistance(" + meters + "m)");
   }
@@ -260,6 +263,7 @@ public class DriveSubsystem extends SubsystemBase {
    * <p>原理：左右轮走相反方向的等长圆弧，弧长 = 半轮距 × 转角。
    * 所以这里不需要陀螺仪，但需要 {@code kTrackWidthMeters} 填对，
    * 而且地面打滑会让实际角度偏小——这是"雏形"级别的精度，够调试用。
+   * 同样有 {@code kAutoMoveTimeoutSec} 的超时兜底。
    */
   public Command turnInPlace(double degrees) {
     double arcMeters = Math.toRadians(degrees) * Constants.Drive.kTrackWidthMeters / 2.0;
@@ -274,7 +278,9 @@ public class DriveSubsystem extends SubsystemBase {
                   m_rightPid.setSetpoint(-arcMeters);
                 },
                 this),
-            Commands.run(this::updatePositionLoop, this).until(this::atPositionSetpoint))
+            Commands.run(this::updatePositionLoop, this)
+                .until(this::atPositionSetpoint)
+                .withTimeout(Constants.Drive.kAutoMoveTimeoutSec))
         .finallyDo(this::stop)
         .withName("TurnInPlace(" + degrees + "deg)");
   }
