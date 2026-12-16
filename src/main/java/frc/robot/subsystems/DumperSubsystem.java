@@ -378,9 +378,14 @@ public class DumperSubsystem extends SubsystemBase {
     return Commands.runOnce(() -> setPreSpin(!m_preSpin)).withName("TogglePreSpin");
   }
 
-  /** 按住：反转吐球。 */
+  /**
+   * 按住：反转吐球。
+   *
+   * <p>松手只停 intake 和 feed，飞轮和预起速保持原样——开着预起速吐完球，飞轮继续空转，
+   * 接着按 RT 就能直接打。想全部停下用 B（{@link #stopCommand()}）。
+   */
   public Command unjamCommand() {
-    return Commands.startEnd(this::reverseAll, this::stopAll, this).withName("Unjam");
+    return Commands.startEnd(this::reverseAll, this::stopIntake, this).withName("Unjam");
   }
 
   /** 按一下：全部停。 */

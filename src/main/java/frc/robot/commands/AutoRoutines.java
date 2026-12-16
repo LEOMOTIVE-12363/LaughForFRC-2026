@@ -23,6 +23,15 @@ import java.util.function.IntSupplier;
  */
 public class AutoRoutines {
 
+  /**
+   * 自动里"发射这一发"的时间窗（秒）：飞轮上速 + 喂球 + 出球的总上限。
+   *
+   * <p>{@code shootCommand()} 自己永远不会结束（按多久打多久），所以自动里必须用
+   * {@code withTimeout} 给它收尾。两套带发射的自动共用这一个值，改一处就够。
+   * 球还没出去就停了就加长；球出去了还在空转就缩短。实车上调。
+   */
+  private static final double kShotWindowSec = 2.0;
+
   private final DriveSubsystem m_drive;
   private final DumperSubsystem m_dumper;
 
@@ -56,28 +65,29 @@ public class AutoRoutines {
   }
 
   /**
-   * 静止发射：原地把飞轮拉起来，到速后喂球，打完一发就停。
+   * 静止发射：原地把飞轮拉起来，到速后喂球，时间窗 {@code kShotWindowSec} 用完就停。
    *
-   * <p>这里的 2 秒是"上速 + 喂球 + 出球"的总时间上限。如果球还没出去就停了，
-   * 把它加长；如果停太晚、球已经出去了还在转，把它缩短。
+   * <p>窗口长度怎么调，见 {@code kShotWindowSec} 的说明。
    */
   public Command shootOnly() {
     return Commands.sequence(
-            m_dumper.shootCommand().withTimeout(2.0), Commands.runOnce(m_dumper::stopAll))
+            m_dumper.shootCommand().withTimeout(kShotWindowSec),
+            Commands.runOnce(m_dumper::stopAll))
         .withName("Auto/ShootOnly");
   }
 
   /**
    * 边走边起转 -> 到位 -> 发射。
    *
-   * <p>关键技巧：出发前就把预起速打开，让飞轮在路上加速，
-   * 到位置时只需要喂球，能省掉 0.5~1 秒的等待。
+   * <p>出发前就把预起速打开，飞轮在路上先转到怠速，到位后从怠速继续往发射转速拉，
+   * 比从零开始快。预起速是怠速而不是发射转速，所以到位后仍然要等一次到速；
+   * 发射的时间窗和 {@link #shootOnly()} 共用 {@code kShotWindowSec}。
    */
   public Command driveAndShoot() {
     return Commands.sequence(
             Commands.runOnce(() -> m_dumper.setPreSpin(true)),
             m_drive.driveDistance(1.8),
-            m_dumper.shootCommand().withTimeout(1.2),
+            m_dumper.shootCommand().withTimeout(kShotWindowSec),
             Commands.runOnce(() -> m_dumper.setPreSpin(false)))
         .withName("Auto/DriveAndShoot");
   }

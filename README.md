@@ -47,20 +47,25 @@ src/main/java/frc/robot/
 | 操作 | 按键 | 行为 |
 |---|---|---|
 | 驾驶 | 左摇杆 Y / 右摇杆 X | 前后 / 转向，带死区 + 平方输入 |
-| 收球 | 按住 **LT** | intake 全速 + feed 低速辅助吸入 |
+| 收球 | 按住 **LT** | intake 全速 + feed 低速辅助吸入；发射 / 往回发射 / 吐球按住时让路，松开自动恢复 |
 | 发射 | 按住 **RT** | 主 roller 闭环加速 → **到速后** feed 才送球 |
 | 预起速 | 按一下 **X** | 切换开关：开启后飞轮保持空转，再按一次关闭 |
 | 往回发射 | 按住 **RB** | 飞轮用 `kEjectRps`，**到速后** feed 才送球 |
 | 换头 | 按一下 **LB** | 驾驶方向翻转（前后 + 转向同时镜像），再按一下翻回来 |
-| 吐球 | 按住 **Y** | intake + feed 同时反转；松手后所有机构停（预起速也会关，和 B 一样） |
+| 吐球 | 按住 **Y** | intake + feed 同时反转；松手后停 intake + feed，预起速不变（开着就继续空转） |
 | 全停 | **B** | 所有机构停（同时关掉预起速） |
 | 选自动 | **十字键 ← / ↑ / →** | 选第 1 / 2 / 3 条自动（`/Recorder/Slot` 看当前是第几条） |
 | 录制 | 按一下 **↓** | 开始 / 停止录制，整段存到当前这条 |
 | 调试收球 | **A** | 收 0.4 秒后自动停（一个人也能测） |
 
 **预起速和发射的配合**：X 开启后，按 RT 打完一发松手，飞轮会**回落到怠速 `kPreSpinRps`**
-（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；按 X、B，或者按一下 Y（吐球）
-才会真正停下来。想让预起速直接保持发射转速，把 `kPreSpinRps` 设成和 `kShooterRps` 一样。
+（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；只有按 X 或 B
+才会真正停下来（Y 吐球不影响预起速）。想让预起速直接保持发射转速，把 `kPreSpinRps`
+设成和 `kShooterRps` 一样。
+
+**收球让路**：收球（LT）给发射（RT）、往回发射（RB）、吐球（Y）让路——那三个按住时收球不转，
+松开之后只要 LT 还按着，收球自动恢复，不用重按；发射打到一半按下 LT 也不会打断发射。
+按过 B 之后要重新按 LT 才会收球。
 
 **换头（LB）**：按一下，前后和转向同时镜像，等同于驾驶员站到车的另一头；再按一下翻回来。
 当前状态在 Elastic 的 `/Drive/Flipped` 里可见。**每次 teleop 开始会自动复位成正向**，
@@ -74,13 +79,13 @@ src/main/java/frc/robot/
 // Constants.Drive
 kLeftMotorId / kRightMotorId      // CAN ID
 kLeftInverted / kRightInverted    // 推摇杆前进却后退 -> 反过来
-kInvertTurn                      // 左右转反了 -> true
+kInvertTurn                      // 左右转反了 -> true（自动的转向也跟着镜像）
 
 // Constants.Dumper
 kIntakeId / kFeedLeaderId / kFeedFollowerId / kShooterId
 kIntakeInverted / kFeedLeaderInverted / kShooterInverted
 kFeedFollowerOpposed              // 两颗 feed 镜像安装 -> true
-kShooterGearRatio                 // 电机转 N 圈 roller 转 1 圈就填 N
+kShooterGearRatio                 // 电机转 N 圈 roller 转 1 圈就填 N；留 1.0 也能用，见下面的说明
 kShooterRps                       // 正常发射，打靶定出来的目标转速
 
 // 往回发射（独立于正常发射的一套参数）
@@ -98,6 +103,10 @@ kAutoMoveTimeoutSec                      // 走一段距离 / 原地转向的最
 **eject 和正常发射的关系**：同一个出口、同一套"上速 → 锁存 → 送球"逻辑，
 只有目标转速和 feed 出力不同。所以你只要打靶测出 `kEjectRps`，
 其余不用动；它同样会等飞轮到速才送球，打不准是转速没调对，不是逻辑问题。
+
+**`kShooterGearRatio` 可以先不管**：它只用来换算速度反馈。留 1.0 的时候，`kShooterRps`、
+`kPreSpinRps`、`kEjectRps` 和 `kShooterKv` 都是电机侧的数值，互相一致，直接打靶就行。
+真填了减速比 N，这几个转速要改成机构侧的（除以 N），`kShooterKv`、`kShooterKp` 乘 N，再重新打靶。
 
 **方向怎么快速判断**：把机器人架起来（轮子离地、机构空载），在 Driver Station 的
 Test 模式里给单颗电机 +0.1 输出，看转向是否符合"收球往里、发射往外"。这一步花 10 分钟，
@@ -162,6 +171,9 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 走一段距离、原地转向各有一个超时兜底（`kAutoMoveTimeoutSec`，默认 8 秒）：被挡住或到不了设定点就停下，
 接着跑后面的动作，不会让整段自动挂死。
 
+`kDriveGearRatio` 还是占位值 1.0 的时候，第一次跑距离 / 角度类自动，Driver Station 会报一次警告
+提醒标定；不想标定就用 `Recorded (D-pad)`。
+
 **在 Elastic 里选自动**：开机后 `Auto Selector` 下拉框里选，默认是 `None`。
 比赛时只有被选中的那个会跑。
 
@@ -172,6 +184,10 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 - `Shoot Only` —— 原地发射一发
 - `Drive + Shoot` —— 预起速 + 走 1.8 米 + 发射
 - `Drive + Intake` —— 边走边吸（演示 `raceWith` 并行）
+
+带发射的两套（`Shoot Only`、`Drive + Shoot`）共用一个发射时间窗 `kShotWindowSec`
+（`AutoRoutines.java`，默认 2 秒）：`shootCommand()` 自己不会结束，窗口一到就停。
+球还没出去就停了就加长，球出去了还在空转就缩短。
 
 ### 标定（不标定自动一定不准）
 
@@ -218,7 +234,8 @@ public Command myAuto() {
 
 1. 用**十字键 ← / ↑ / →** 选第 1 / 2 / 3 条（`/Recorder/Slot` 显示当前是第几条）。
 2. teleop 里按一下 **↓** 开始录（`/Recorder/Recording` 变 true）。
-3. 像平时一样把整套动作做一遍：开车、吸球、发射……**最多 15 秒**。
+3. 像平时一样把整套动作做一遍：开车、吸球、发射……**最多 13 秒**，到上限会自动停止并保存
+   （控制台有提示，上限怎么来的见下面的「时长预算」）。
 4. 再按一下 **↓** 存盘，控制台打印 `已保存槽位 N：帧数 / 时长`。
 
 同一条重复录会直接覆盖，可以反复调（先写临时文件、再原子替换，写盘时断电也不会把上一条弄坏）。
@@ -263,12 +280,14 @@ CSV 每行 6 列：`t,left,right,intake,feed,shooter`。
 想把录好的路径存进仓库：用 WinSCP / FileZilla 连 `10.TE.AM.2`（用户名 `lvuser`、密码空），
 把文件拷到 `src/main/deploy/`，提交。以后部署代码就自动带着这条路径。
 
-### 15 秒预算
+### 时长预算
 
-整段只能录 15 秒（自动阶段就这么长）。录的时候**一次做完**，中间不要停太久——
-停着的时间也会被录进去。
+自动阶段只有 15 秒，所以录制到上限会自动停止并保存。上限默认 13 秒 = 15 秒自动阶段 − 2 秒等速余量
+（`PathRecorder` 里的 `kMaxRecordSeconds`，跟着 `kRecordedSpinUpTimeoutSec` 走）。
+留这段余量是因为回放时等飞轮到速的那几拍不计入录像时长：录满上限，再等一次最长的到速，
+也还能在 15 秒内放完。录像里发射次数越多、等速累计越久，回放就越长，所以发射多的套路别录太满。
 
-回放时如果等过速，整段会比录像长（每一发最多多等 `kRecordedSpinUpTimeoutSec`），所以别把 15 秒录满。
+录的时候**一次做完**，中间不要停太久——停着的时间也会被录进去。
 
 ### 它的边界（重要）
 

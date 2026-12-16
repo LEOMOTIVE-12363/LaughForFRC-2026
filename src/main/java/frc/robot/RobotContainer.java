@@ -5,6 +5,7 @@ import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
+import edu.wpi.first.wpilibj2.command.button.Trigger;
 import frc.robot.auto.PathRecorder;
 import frc.robot.commands.AutoRoutines;
 import frc.robot.dashboard.DebugDashboard;
@@ -43,23 +44,29 @@ public class RobotContainer {
   }
 
   private void configureBindings() {
+    // 发射、往回发射、吐球按住的时候收球让路；松开就自动恢复收球，不用重按 LT
+    Trigger shooting = m_driver.rightTrigger();
+    Trigger ejecting = m_driver.rightBumper();
+    Trigger unjamming = m_driver.y();
+
     // ---- 收球：按住左扳机 ----
-    m_driver.leftTrigger().whileTrue(m_dumper.intakeCommand());
+    intakeTrigger(m_driver.leftTrigger(), shooting, ejecting, unjamming)
+        .whileTrue(m_dumper.intakeCommand());
 
     // ---- 发射：按住右扳机（先加速，到速自动送球）----
-    m_driver.rightTrigger().whileTrue(m_dumper.shootCommand());
+    shooting.whileTrue(m_dumper.shootCommand());
 
     // ---- 预起速：按一下 X 开启，再按一下关闭（B 键也能一起停）----
     m_driver.x().onTrue(m_dumper.togglePreSpinCommand());
 
     // ---- 往回发射：按住右肩键（飞轮 kEjectRps，同样等到速才送球）----
-    m_driver.rightBumper().whileTrue(m_dumper.ejectCommand());
+    ejecting.whileTrue(m_dumper.ejectCommand());
 
     // ---- 换头：按一下左肩键，驾驶方向翻转（再按一下翻回来）----
     m_driver.leftBumper().onTrue(m_drive.toggleDriveDirectionCommand());
 
-    // ---- 吐球：按住 Y，intake + feed 反转；松手后全部停（预起速也会关）----
-    m_driver.y().whileTrue(m_dumper.unjamCommand());
+    // ---- 吐球：按住 Y，intake + feed 反转；松手后停 intake + feed，预起速不变 ----
+    unjamming.whileTrue(m_dumper.unjamCommand());
 
     // ---- 一键全停 ----
     m_driver.b().onTrue(m_dumper.stopCommand());
@@ -78,6 +85,17 @@ public class RobotContainer {
                 Commands.runOnce(m_dumper::startIntake, m_dumper),
                 Commands.waitSeconds(0.4),
                 Commands.runOnce(m_dumper::stopIntake, m_dumper)));
+  }
+
+  /**
+   * 收球的触发条件：按住 LT，并且没在发射 / 往回发射 / 吐球。
+   *
+   * <p>收球给那三个按键让路：它们一松开、条件重新成立，收球就自动恢复，不用重按 LT；
+   * 发射按住时按下 LT 也不会插进来打断发射。这层让路关系由 {@code RobotContainerTest} 覆盖。
+   */
+  static Trigger intakeTrigger(
+      Trigger leftTrigger, Trigger shooting, Trigger ejecting, Trigger unjamming) {
+    return leftTrigger.and(shooting.negate()).and(ejecting.negate()).and(unjamming.negate());
   }
 
   /**

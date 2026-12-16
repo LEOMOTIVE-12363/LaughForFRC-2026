@@ -6,6 +6,7 @@ import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.Timer;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
+import frc.robot.Constants;
 import frc.robot.subsystems.DriveSubsystem;
 import frc.robot.subsystems.DumperSubsystem;
 import java.io.IOException;
@@ -23,8 +24,17 @@ import java.util.List;
  */
 public class PathRecorder extends SubsystemBase {
 
-  /** 自动阶段只有 15 秒，录再长也没意义。 */
-  private static final double kMaxRecordSeconds = 15.0;
+  /** 自动阶段的时长（秒）。 */
+  private static final double kAutoPeriodSeconds = 15.0;
+
+  /**
+   * 录制时长上限（秒），到上限自动停止并保存。
+   *
+   * <p>比自动阶段短 {@link Constants.Dumper#kRecordedSpinUpTimeoutSec}：回放时每一发都要等飞轮
+   * 到速，等的时间不计入录像时长，录满上限的录像才放得完。
+   */
+  static final double kMaxRecordSeconds =
+      kAutoPeriodSeconds - Constants.Dumper.kRecordedSpinUpTimeoutSec;
 
   /** 槽位数量：十字键左/上/右分别对应 1/2/3。 */
   public static final int kSlots = 3;
@@ -128,8 +138,11 @@ public class PathRecorder extends SubsystemBase {
     if (m_recording) {
       double elapsed = Timer.getFPGATimestamp() - m_startTime;
 
-      // 两种情况自动收尾：离开 teleop（比如 disable）、或者录太久了
+      // 两种情况自动收尾：离开 teleop（比如 disable）、或者录到时长上限
       if (!DriverStation.isTeleopEnabled() || elapsed >= kMaxRecordSeconds) {
+        if (DriverStation.isTeleopEnabled()) {
+          System.out.printf("[PathRecorder] 录到 %.0f 秒上限，自动停止并保存%n", kMaxRecordSeconds);
+        }
         stopAndSave();
       } else {
         m_frames.add(

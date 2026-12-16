@@ -10,6 +10,7 @@ import edu.wpi.first.math.controller.PIDController;
 import edu.wpi.first.networktables.BooleanPublisher;
 import edu.wpi.first.networktables.DoublePublisher;
 import edu.wpi.first.networktables.NetworkTableInstance;
+import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
@@ -48,6 +49,9 @@ public class DriveSubsystem extends SubsystemBase {
       new PIDController(Constants.Drive.kAutoKp, Constants.Drive.kAutoKi, Constants.Drive.kAutoKd);
   private final PIDController m_rightPid =
       new PIDController(Constants.Drive.kAutoKp, Constants.Drive.kAutoKi, Constants.Drive.kAutoKd);
+
+  /** 减速比还是占位值时提醒过一次了，不再重复刷屏。 */
+  private boolean m_warnedDriveUncalibrated = false;
 
   private final DoublePublisher m_leftPub =
       NetworkTableInstance.getDefault().getDoubleTopic("/Drive/LeftMeters").publish();
@@ -231,6 +235,33 @@ public class DriveSubsystem extends SubsystemBase {
   }
 
   /**
+   * {@code kDriveGearRatio} 还是占位值 1.0 时，在 Driver Station 报一次警告。
+   *
+   * <p>距离和角度闭环都靠它换算，没标定的话自动只会走实际距离的 1/N。
+   * 只报一次，不刷屏；标定方法见 README 第 6 节。
+   */
+  private void warnIfDriveUncalibrated() {
+    if (!m_warnedDriveUncalibrated && Constants.Drive.kDriveGearRatio == 1.0) {
+      m_warnedDriveUncalibrated = true;
+      DriverStation.reportWarning(
+          "Constants.Drive.kDriveGearRatio 还是 1.0（未标定）：距离 / 角度类自动走不准。"
+              + "标定方法见 README 第 6 节；不想标定就用 Recorded (D-pad)。",
+          false);
+    }
+  }
+
+  /**
+   * 原地转向时每侧轮子要走的弧长（米）：弧长 = 半轮距 × 转角。
+   *
+   * <p>单独抽出来是为了能单测。{@code invertTurn} 对应 {@link Constants.Drive#kInvertTurn}：
+   * 手动转向被它镜像过，自动转向也要跟着镜像，两边才一致。
+   */
+  static double turnArcMeters(double degrees, double trackWidthMeters, boolean invertTurn) {
+    double arc = Math.toRadians(degrees) * trackWidthMeters / 2.0;
+    return invertTurn ? -arc : arc;
+  }
+
+  /**
    * 直线行驶指定距离（米）。正值前进，负值后退。
    *
    * <p>用左右两侧独立的位置环，所以走偏了不会自我修正——六轮差速本来就会因为
@@ -243,6 +274,7 @@ public class DriveSubsystem extends SubsystemBase {
     return Commands.sequence(
             Commands.runOnce(
                 () -> {
+                  warnIfDriveUncalibrated();
                   resetEncoders();
                   m_leftPid.reset();
                   m_rightPid.reset();
@@ -263,17 +295,20 @@ public class DriveSubsystem extends SubsystemBase {
    * <p>原理：左右轮走相反方向的等长圆弧，弧长 = 半轮距 × 转角。
    * 所以这里不需要陀螺仪，但需要 {@code kTrackWidthMeters} 填对，
    * 而且地面打滑会让实际角度偏小——这是"雏形"级别的精度，够调试用。
+   * 手动转向开了 {@code kInvertTurn} 的话，这里也会跟着镜像，两边方向保持一致。
    * 同样有 {@code kAutoMoveTimeoutSec} 的超时兜底。
    */
   public Command turnInPlace(double degrees) {
-    double arcMeters = Math.toRadians(degrees) * Constants.Drive.kTrackWidthMeters / 2.0;
+    double arcMeters =
+        turnArcMeters(degrees, Constants.Drive.kTrackWidthMeters, Constants.Drive.kInvertTurn);
     return Commands.sequence(
             Commands.runOnce(
                 () -> {
+                  warnIfDriveUncalibrated();
                   resetEncoders();
                   m_leftPid.reset();
                   m_rightPid.reset();
-                  // 顺时针：左轮前进、右轮后退
+                  // 左轮 +arc、右轮 -arc；arc 已经带上了 kInvertTurn 的镜像
                   m_leftPid.setSetpoint(arcMeters);
                   m_rightPid.setSetpoint(-arcMeters);
                 },
