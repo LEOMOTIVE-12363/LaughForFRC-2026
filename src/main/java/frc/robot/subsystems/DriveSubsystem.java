@@ -1,0 +1,288 @@
+package frc.robot.subsystems;
+
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.DutyCycleOut;
+import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.signals.InvertedValue;
+import com.ctre.phoenix6.signals.NeutralModeValue;
+import edu.wpi.first.math.MathUtil;
+import edu.wpi.first.math.controller.PIDController;
+import edu.wpi.first.networktables.BooleanPublisher;
+import edu.wpi.first.networktables.DoublePublisher;
+import edu.wpi.first.networktables.NetworkTableInstance;
+import edu.wpi.first.wpilibj2.command.Command;
+import edu.wpi.first.wpilibj2.command.Commands;
+import edu.wpi.first.wpilibj2.command.SubsystemBase;
+import frc.robot.Constants;
+import java.util.function.DoubleSupplier;
+
+/**
+ * 六轮差速底盘：左右各一颗 Kraken X60。
+ *
+ * <p>手动用开环占空比；自动用 TalonFX <b>内置</b>编码器做距离/角度闭环，
+ * 不需要额外加编码器，但需要把 {@link Constants.Drive} 里的减速比和轮径填对。
+ */
+public class DriveSubsystem extends SubsystemBase {
+
+  private final TalonFX m_left = new TalonFX(Constants.Drive.kLeftMotorId);
+  private final TalonFX m_right = new TalonFX(Constants.Drive.kRightMotorId);
+
+  // 复用控制请求对象，避免每 20ms 分配新对象（GC 对 20ms 周期很敏感）
+  private final DutyCycleOut m_leftOut = new DutyCycleOut(0);
+  private final DutyCycleOut m_rightOut = new DutyCycleOut(0);
+
+  // 最近一次实际下发的输出（-1~1），录制自动路径时按这个存
+  private double m_lastLeftOutput = 0;
+  private double m_lastRightOutput = 0;
+
+  /**
+   * 换头：驾驶方向翻转。
+   *
+   * <p>翻过来之后，"往前推"变成机器人向车尾方向走，转向也随之镜像——
+   * 相当于驾驶员站到了车的另一头。只影响手动 arcadeDrive，不影响自动。
+   */
+  private boolean m_driveFlipped = false;
+
+  // 自动用的左右位置环，输出是占空比（-1~1）
+  private final PIDController m_leftPid =
+      new PIDController(
+          Constants.Drive.kAutoKp, Constants.Drive.kAutoKi, Constants.Drive.kAutoKd);
+  private final PIDController m_rightPid =
+      new PIDController(
+          Constants.Drive.kAutoKp, Constants.Drive.kAutoKi, Constants.Drive.kAutoKd);
+
+  private final DoublePublisher m_leftPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/LeftMeters").publish();
+  private final DoublePublisher m_rightPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/RightMeters").publish();
+  private final BooleanPublisher m_flippedPub =
+      NetworkTableInstance.getDefault().getBooleanTopic("/Drive/Flipped").publish();
+
+  public DriveSubsystem() {
+    m_left.getConfigurator().apply(buildConfig(Constants.Drive.kLeftInverted));
+    m_right.getConfigurator().apply(buildConfig(Constants.Drive.kRightInverted));
+
+    for (PIDController pid : new PIDController[] {m_leftPid, m_rightPid}) {
+      pid.setTolerance(Constants.Drive.kAutoToleranceMeters);
+      // 限制积分项贡献，避免"走过头之后积分把车拖回来"的振荡
+      pid.setIntegratorRange(-0.3, 0.3);
+    }
+
+    stop();
+  }
+
+  private TalonFXConfiguration buildConfig(boolean inverted) {
+    var config = new TalonFXConfiguration();
+    config.MotorOutput.NeutralMode = NeutralModeValue.Brake;
+    config.MotorOutput.Inverted =
+        inverted ? InvertedValue.Clockwise_Positive : InvertedValue.CounterClockwise_Positive;
+    config.CurrentLimits.StatorCurrentLimit = Constants.Drive.kStatorCurrentLimit;
+    config.CurrentLimits.StatorCurrentLimitEnable = true;
+    config.CurrentLimits.SupplyCurrentLimit = Constants.Drive.kSupplyCurrentLimit;
+    config.CurrentLimits.SupplyCurrentLimitEnable = true;
+    return config;
+  }
+
+  // ------------------------------------------------------------------
+  // 手动
+  // ------------------------------------------------------------------
+
+  /**
+   * Arcade 驾驶：一个摇杆控制前后，另一个控制转向。
+   *
+   * @param forward 向前为正（通常传 -getLeftY()，因为手柄往前推是负数）
+   * @param turn 向右转为正
+   */
+  public void arcadeDrive(double forward, double turn) {
+    forward = MathUtil.applyDeadband(forward, Constants.Drive.kDeadband);
+    turn = MathUtil.applyDeadband(turn, Constants.Drive.kDeadband);
+
+    if (m_driveFlipped) {
+      // 换头：前后和转向同时镜像，驾驶员相当于站到了车的另一头
+      forward = -forward;
+      turn = -turn;
+    }
+
+    if (Constants.Drive.kInvertTurn) {
+      turn = -turn;
+    }
+
+    if (Constants.Drive.kSquareInputs) {
+      forward = Math.copySign(forward * forward, forward);
+      turn = Math.copySign(turn * turn, turn);
+    }
+
+    double left = forward + turn;
+    double right = forward - turn;
+
+    double max = Math.max(Math.abs(left), Math.abs(right));
+    if (max > 1.0) {
+      left /= max;
+      right /= max;
+    }
+
+    left *= Constants.Drive.kMaxOutput;
+    right *= Constants.Drive.kMaxOutput;
+
+    applyOutputs(left, right);
+  }
+
+  public Command arcadeDriveCommand(DoubleSupplier forward, DoubleSupplier turn) {
+    return run(() -> arcadeDrive(forward.getAsDouble(), turn.getAsDouble()));
+  }
+
+  // ------------------------------------------------------------------
+  // 换头（驾驶方向翻转）
+  // ------------------------------------------------------------------
+
+  public void toggleDriveDirection() {
+    m_driveFlipped = !m_driveFlipped;
+    System.out.println("[Drive] 驾驶方向翻转: " + (m_driveFlipped ? "反向" : "正向"));
+  }
+
+  public boolean isDriveFlipped() {
+    return m_driveFlipped;
+  }
+
+  /** 回到正向驾驶。teleop 开始时调用，避免上一局忘了翻回来。 */
+  public void resetDriveDirection() {
+    m_driveFlipped = false;
+  }
+
+  /** 按一次就翻转，不占用子系统，所以不会打断正在跑的命令。 */
+  public Command toggleDriveDirectionCommand() {
+    return Commands.runOnce(this::toggleDriveDirection).withName("ToggleDriveDirection");
+  }
+
+  // ------------------------------------------------------------------
+  // 底层输出（自动重放和录制都从这里过）
+  // ------------------------------------------------------------------
+
+  private void applyOutputs(double left, double right) {
+    m_lastLeftOutput = left;
+    m_lastRightOutput = right;
+    m_left.setControl(m_leftOut.withOutput(left));
+    m_right.setControl(m_rightOut.withOutput(right));
+  }
+
+  /** 直接给左右占空比，不做任何处理。给路径重放用。 */
+  public void setRawOutputs(double left, double right) {
+    applyOutputs(left, right);
+  }
+
+  public double getLeftOutput() {
+    return m_lastLeftOutput;
+  }
+
+  public double getRightOutput() {
+    return m_lastRightOutput;
+  }
+
+  public void stop() {
+    applyOutputs(0, 0);
+  }
+
+  // ------------------------------------------------------------------
+  // 自动：距离 / 角度
+  // ------------------------------------------------------------------
+
+  public void resetEncoders() {
+    m_left.setPosition(0);
+    m_right.setPosition(0);
+  }
+
+  public double getLeftPositionMeters() {
+    return motorRotationsToMeters(m_left.getPosition().getValueAsDouble());
+  }
+
+  public double getRightPositionMeters() {
+    return motorRotationsToMeters(m_right.getPosition().getValueAsDouble());
+  }
+
+  public double getAverageDistanceMeters() {
+    return (getLeftPositionMeters() + getRightPositionMeters()) / 2.0;
+  }
+
+  private double motorRotationsToMeters(double rotations) {
+    return rotations / Constants.Drive.kDriveGearRatio * Constants.Drive.kWheelCircumferenceMeters;
+  }
+
+  private double getLeftVelocityMps() {
+    return motorRotationsToMeters(m_left.getVelocity().getValueAsDouble());
+  }
+
+  private double getRightVelocityMps() {
+    return motorRotationsToMeters(m_right.getVelocity().getValueAsDouble());
+  }
+
+  private void updatePositionLoop() {
+    double left = m_leftPid.calculate(getLeftPositionMeters());
+    double right = m_rightPid.calculate(getRightPositionMeters());
+    left = MathUtil.clamp(left, -Constants.Drive.kAutoMaxOutput, Constants.Drive.kAutoMaxOutput);
+    right = MathUtil.clamp(right, -Constants.Drive.kAutoMaxOutput, Constants.Drive.kAutoMaxOutput);
+
+    applyOutputs(left, right);
+  }
+
+  /** 两侧都在容差内，而且速度已经降下来（否则会在目标点附近来回蹭）。 */
+  public boolean atPositionSetpoint() {
+    return m_leftPid.atSetpoint()
+        && m_rightPid.atSetpoint()
+        && Math.abs(getLeftVelocityMps()) < Constants.Drive.kAutoSettleVelocity
+        && Math.abs(getRightVelocityMps()) < Constants.Drive.kAutoSettleVelocity;
+  }
+
+  /**
+   * 直线行驶指定距离（米）。正值前进，负值后退。
+   *
+   * <p>用左右两侧独立的位置环，所以走偏了不会自我修正——六轮差速本来就会因为
+   * 轮子打滑而跑偏。要做直线纠偏，需要加陀螺仪做航向闭环。
+   */
+  public Command driveDistance(double meters) {
+    return Commands.sequence(
+            Commands.runOnce(
+                () -> {
+                  resetEncoders();
+                  m_leftPid.reset();
+                  m_rightPid.reset();
+                  m_leftPid.setSetpoint(meters);
+                  m_rightPid.setSetpoint(meters);
+                },
+                this),
+            Commands.run(this::updatePositionLoop, this).until(this::atPositionSetpoint))
+        .finallyDo(this::stop)
+        .withName("DriveDistance(" + meters + "m)");
+  }
+
+  /**
+   * 原地转向指定角度。正值向右转（顺时针），单位是度。
+   *
+   * <p>原理：左右轮走相反方向的等长圆弧，弧长 = 半轮距 × 转角。
+   * 所以这里不需要陀螺仪，但需要 {@code kTrackWidthMeters} 填对，
+   * 而且地面打滑会让实际角度偏小——这是"雏形"级别的精度，够调试用。
+   */
+  public Command turnInPlace(double degrees) {
+    double arcMeters = Math.toRadians(degrees) * Constants.Drive.kTrackWidthMeters / 2.0;
+    return Commands.sequence(
+            Commands.runOnce(
+                () -> {
+                  resetEncoders();
+                  m_leftPid.reset();
+                  m_rightPid.reset();
+                  // 顺时针：左轮前进、右轮后退
+                  m_leftPid.setSetpoint(arcMeters);
+                  m_rightPid.setSetpoint(-arcMeters);
+                },
+                this),
+            Commands.run(this::updatePositionLoop, this).until(this::atPositionSetpoint))
+        .finallyDo(this::stop)
+        .withName("TurnInPlace(" + degrees + "deg)");
+  }
+
+  @Override
+  public void periodic() {
+    m_leftPub.set(getLeftPositionMeters());
+    m_rightPub.set(getRightPositionMeters());
+    m_flippedPub.set(m_driveFlipped);
+  }
+}
