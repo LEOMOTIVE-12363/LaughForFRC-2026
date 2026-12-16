@@ -5,7 +5,6 @@ import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
-import edu.wpi.first.wpilibj2.command.button.Trigger;
 import frc.robot.auto.PathRecorder;
 import frc.robot.commands.AutoRoutines;
 import frc.robot.dashboard.DebugDashboard;
@@ -40,9 +39,7 @@ public class RobotContainer {
   private void configureDefaultCommands() {
     // 左摇杆 Y 前后，右摇杆 X 转向。手柄往前推是负数，所以取反。
     m_drive.setDefaultCommand(
-        m_drive.arcadeDriveCommand(
-            () -> -m_driver.getLeftY(),
-            () -> m_driver.getRightX()));
+        m_drive.arcadeDriveCommand(() -> -m_driver.getLeftY(), () -> m_driver.getRightX()));
   }
 
   private void configureBindings() {
@@ -61,7 +58,7 @@ public class RobotContainer {
     // ---- 换头：按一下左肩键，驾驶方向翻转（再按一下翻回来）----
     m_driver.leftBumper().onTrue(m_drive.toggleDriveDirectionCommand());
 
-    // ---- 吐球：按住 Y，intake + feed 反转 ----
+    // ---- 吐球：按住 Y，intake + feed 反转；松手后全部停（预起速也会关）----
     m_driver.y().whileTrue(m_dumper.unjamCommand());
 
     // ---- 一键全停 ----
@@ -74,12 +71,13 @@ public class RobotContainer {
     m_driver.povDown().onTrue(Commands.runOnce(m_recorder::toggle));
 
     // ---- 备用：用 A 键做半自动"收球 -> 停"。调试期间很好用。 ----
-    Trigger aButton = m_driver.a();
-    aButton.onTrue(
-        Commands.sequence(
-            Commands.runOnce(m_dumper::startIntake, m_dumper),
-            Commands.waitSeconds(0.4),
-            Commands.runOnce(m_dumper::stopIntake, m_dumper)));
+    m_driver
+        .a()
+        .onTrue(
+            Commands.sequence(
+                Commands.runOnce(m_dumper::startIntake, m_dumper),
+                Commands.waitSeconds(0.4),
+                Commands.runOnce(m_dumper::stopIntake, m_dumper)));
   }
 
   /**
@@ -87,8 +85,8 @@ public class RobotContainer {
    *
    * <p>在 Elastic 里会显示成 "Auto Selector" 下拉框，比赛时选一个就行。
    *
-   * <p>注意：2026 起 SmartDashboard 已标记弃用，但 Elastic 仍然读这张表，
-   * 所以现在这么发布是能用的；2027 换新控制台时再改成 NT4 主题即可。
+   * <p>发到 SmartDashboard 这张表上 Elastic 才认：它的 ComboBox Chooser 读的是
+   * {@code /SmartDashboard/Auto Selector}。
    */
   private void configureAutoChooser() {
     m_autoChooser.setDefaultOption("None", m_autoRoutines.none());

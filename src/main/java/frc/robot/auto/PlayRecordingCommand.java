@@ -13,8 +13,8 @@ import java.util.function.IntSupplier;
  * <p>路径文件是在 {@link #initialize()} 里现读的，所以"录完不用重启"：
  * 录完直接进自动就能跑。
  *
- * <p>飞轮仍然走速度环，并且送球前会再等一次"到速"（超时兜底），
- * 所以电池弱的时候不会把球打软。
+ * <p>什么时候放哪一帧、送球前怎么等飞轮到速，全在 {@link RecordedReplayPlayer} 里；
+ * 这个命令只负责读文件、掐时间、把结果下发给子系统。
  */
 public class PlayRecordingCommand extends Command {
 
@@ -23,10 +23,13 @@ public class PlayRecordingCommand extends Command {
   private final Timer m_timer = new Timer();
   private final IntSupplier m_slotSupplier;
 
+  /** 决定每一拍放哪一帧；每次开始回放都新建，不沿用上一次的状态。 */
+  private RecordedReplayPlayer m_player = new RecordedReplayPlayer();
+
   /** 启动时解析出来的槽位。 */
   private int m_slot = 1;
 
-  /** 为空表示没找到录制文件，此时命令立刻结束、机器人不动。 */
+  /** 为空表示没有可用的录制文件（没录过、或者文件是空的），此时命令立刻结束、机器人不动。 */
   private RecordedPath m_path;
 
   /** 固定槽位。 */
@@ -47,11 +50,12 @@ public class PlayRecordingCommand extends Command {
   public void initialize() {
     m_slot = m_slotSupplier.getAsInt();
     m_path = RecordedPath.loadDefault(m_slot);
+    m_player = new RecordedReplayPlayer();
     m_timer.restart();
 
     if (m_path == null) {
       DriverStation.reportWarning(
-          "槽位 " + m_slot + " 没有录制的路径：先按十字键选槽位，再按 ↓ 录一整段。", false);
+          "槽位 " + m_slot + " 没有可用的录制路径：先按十字键选槽位，再按 ↓ 录一整段。", false);
       return;
     }
     System.out.printf(
@@ -64,14 +68,15 @@ public class PlayRecordingCommand extends Command {
     if (m_path == null) {
       return;
     }
-    RecordedPath.Sample s = m_path.sampleAt(m_timer.get());
-    m_drive.setRawOutputs(s.leftOutput(), s.rightOutput());
-    m_dumper.applyRecorded(s.intakeDuty(), s.feedDuty(), s.shooterRps());
+    RecordedReplayPlayer.Output out =
+        m_player.update(m_timer.get(), m_path, m_dumper.getShooterRps());
+    m_drive.setRawOutputs(out.leftOutput(), out.rightOutput());
+    m_dumper.applyRecorded(out.intakeDuty(), out.feedDuty(), out.shooterRps());
   }
 
   @Override
   public boolean isFinished() {
-    return m_path == null || m_timer.hasElapsed(m_path.getTotalTime());
+    return m_path == null || m_player.isFinished(m_timer.get(), m_path);
   }
 
   @Override

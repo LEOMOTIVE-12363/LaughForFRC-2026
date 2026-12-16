@@ -12,7 +12,8 @@ src/main/java/frc/robot/
 ├── auto/
 │   ├── RecordedPath.java        录制数据 + 存读 CSV + 插值
 │   ├── PathRecorder.java        按一下开始录、再按一下存盘
-│   └── PlayRecordingCommand.java 回放
+│   ├── RecordedReplayPlayer.java 回放的决策：两条时间轴 + 等飞轮到速（有单测）
+│   └── PlayRecordingCommand.java 回放命令，只负责掐时间、下发
 ├── commands/
 │   └── AutoRoutines.java        自动的雏形，成套动作
 ├── dashboard/
@@ -31,12 +32,13 @@ src/main/java/frc/robot/
    `https://maven.ctr-electronics.com/release/com/ctre/phoenix6/latest/Phoenix6-frc2026-latest.json`
    （2027 换成对应年份的 json）。
 3. 把本目录下的 `src/main/java/frc/robot/` **整个覆盖**到新项目里（`Main.java` 直接覆盖，没问题）。
+   `src/test/java` 下的单测可以一起拷过去。
 4. 打开 `Constants.java`，按你的实际接线改 **CAN ID** 和 **方向**（见第 3 节）。
-5. `./gradlew build` 先确认能编译，再 `./gradlew deploy` 部署。
+5. `./gradlew build` 先确认能编译、单测能过（`./gradlew test` 单独跑单测），再 `./gradlew deploy` 部署。
 
-> 如果 `./gradlew` 报 `finallyDo` 参数不匹配，把
-> `DumperSubsystem.java` 里的 `.finallyDo(this::stopAll)`
-> 改成 `.finallyDo(true, this::stopAll)` 即可（旧版本 API）。
+> 如果 `./gradlew` 报 `finallyDo` 参数不匹配（旧版本 WPILib 没有 `finallyDo(Runnable)` 这个重载），
+> 把 `DumperSubsystem.java`、`DriveSubsystem.java` 里的 `.finallyDo(x)`
+> 改成 `.finallyDo(true, x)` 即可。
 
 ---
 
@@ -50,15 +52,15 @@ src/main/java/frc/robot/
 | 预起速 | 按一下 **X** | 切换开关：开启后飞轮保持空转，再按一次关闭 |
 | 往回发射 | 按住 **RB** | 飞轮用 `kEjectRps`，**到速后** feed 才送球 |
 | 换头 | 按一下 **LB** | 驾驶方向翻转（前后 + 转向同时镜像），再按一下翻回来 |
-| 吐球 | 按住 **Y** | intake + feed 同时反转 |
+| 吐球 | 按住 **Y** | intake + feed 同时反转；松手后所有机构停（预起速也会关，和 B 一样） |
 | 全停 | **B** | 所有机构停（同时关掉预起速） |
 | 选自动 | **十字键 ← / ↑ / →** | 选第 1 / 2 / 3 条自动（`/Recorder/Slot` 看当前是第几条） |
 | 录制 | 按一下 **↓** | 开始 / 停止录制，整段存到当前这条 |
 | 调试收球 | **A** | 收 0.4 秒后自动停（一个人也能测） |
 
 **预起速和发射的配合**：X 开启后，按 RT 打完一发松手，飞轮会**回落到怠速 `kPreSpinRps`**
-（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；按 X 或 B 才真正停下来。
-想让预起速直接保持发射转速，把 `kPreSpinRps` 设成和 `kShooterRps` 一样。
+（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；按 X、B，或者按一下 Y（吐球）
+才会真正停下来。想让预起速直接保持发射转速，把 `kPreSpinRps` 设成和 `kShooterRps` 一样。
 
 **换头（LB）**：按一下，前后和转向同时镜像，等同于驾驶员站到车的另一头；再按一下翻回来。
 当前状态在 Elastic 的 `/Drive/Flipped` 里可见。**每次 teleop 开始会自动复位成正向**，
@@ -89,7 +91,8 @@ kEjectIntakeDuty                  // eject 时 intake 出力，正常保持 0
 // Constants.Drive（自动要用）
 kDriveGearRatio / kWheelDiameterMeters   // 距离换算，必须标定
 kTrackWidthMeters                        // 原地转向的角度换算
-kAutoKp / kAutoKi / kAutoTolerance       // 位置环
+kAutoKp / kAutoKi / kAutoToleranceMeters // 位置环
+kAutoMoveTimeoutSec                      // 走一段距离 / 原地转向的最长时间（默认 8 秒）
 ```
 
 **eject 和正常发射的关系**：同一个出口、同一套"上速 → 锁存 → 送球"逻辑，
@@ -156,6 +159,9 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 | 底层动作（怎么走） | `DriveSubsystem` 的 `driveDistance` / `turnInPlace` | 一般不用动 |
 | 参数（走多准） | `Constants.Drive` 的距离/角度/增益 | 标定一次就行 |
 
+走一段距离、原地转向各有一个超时兜底（`kAutoMoveTimeoutSec`，默认 8 秒）：被挡住或到不了设定点就停下，
+接着跑后面的动作，不会让整段自动挂死。
+
 **在 Elastic 里选自动**：开机后 `Auto Selector` 下拉框里选，默认是 `None`。
 比赛时只有被选中的那个会跑。
 
@@ -215,7 +221,7 @@ public Command myAuto() {
 3. 像平时一样把整套动作做一遍：开车、吸球、发射……**最多 15 秒**。
 4. 再按一下 **↓** 存盘，控制台打印 `已保存槽位 N：帧数 / 时长`。
 
-同一条重复录会直接覆盖，可以反复调。
+同一条重复录会直接覆盖，可以反复调（先写临时文件、再原子替换，写盘时断电也不会把上一条弄坏）。
 
 然后到 Elastic 的 `Auto Selector` 里选 **`Recorded (D-pad)`**，进自动按 enable，
 就会跑十字键当前选中的那一条。
@@ -227,18 +233,26 @@ public Command myAuto() {
 录进文件的是**飞轮目标转速**（rps），不是占空比。回放时：
 
 - 飞轮仍然走速度环，自动把转速维持住；
-- 送球之前**再等一次"到速"**（`kShooterToleranceRps`），最多等
-  `kRecordedSpinUpTimeoutSec`（默认 2.0 秒）。
+- **每一发**送球之前都会等一次"到速"（`kShooterToleranceRps`）：录像里飞轮目标每往上跳一次
+  （比如 怠速 → 发射）就重新等，开着预起速录的也一样；最多等 `kRecordedSpinUpTimeoutSec`
+  （默认 2.0 秒），超时就放行，不让整段卡死；
+- 等速的那几拍，**机构的时间轴原地等**（底盘照常按原时间轴走），到速之后这一发从头完整放出来，
+  不会只剩尾巴。
 
-所以电池弱、飞轮起转慢的时候，程序会自动多等一会儿再喂球，不会打软。
+所以电池弱、飞轮起转慢的时候，程序会自动多等一会儿再喂球，不会打软、也不会漏送。
 觉得还容易打软，就把 `kRecordedSpinUpTimeoutSec` 调大（比如 2.5）。
+
+这套逻辑在 `auto/RecordedReplayPlayer.java`，是纯逻辑，`./gradlew test` 里有它的单测
+（电量足、弱电量、预起速、超时等场景）。
 
 ### 文件在哪
 
 | 位置 | 用途 |
 |---|---|
 | `/home/lvuser/auto_recording_1/2/3.csv`（roboRIO） | 机器人上录的，重启不丢，重新刷机才没 |
-| `src/main/deploy/auto_recording_1/2/3.csv` | 想进 git 就放这，**优先级更高** |
+| `src/main/deploy/auto_recording_1/2/3.csv` | 想进 git 就放这，**优先级更高**（文件是空的或读不出来时，退回用机器人上那份） |
+
+两份都没有、读不出来、或者文件里一帧都没有时，Driver Station 会报一条警告，回放命令直接结束、机器人不动。
 
 CSV 每行 6 列：`t,left,right,intake,feed,shooter`。
 
@@ -254,11 +268,14 @@ CSV 每行 6 列：`t,left,right,intake,feed,shooter`。
 整段只能录 15 秒（自动阶段就这么长）。录的时候**一次做完**，中间不要停太久——
 停着的时间也会被录进去。
 
+回放时如果等过速，整段会比录像长（每一发最多多等 `kRecordedSpinUpTimeoutSec`），所以别把 15 秒录满。
+
 ### 它的边界（重要）
 
 - **开环**：电量低、地面不同、轮胎磨损，轨迹都会偏。同一天、同一块电池、同一块场地最准。
 - **不会纠偏**：走歪了不会自己回来——录的就是"当时歪着走"的输出。
-- **机构动作也一起重放**：如果录像里中途按了 Y（吐球）或 LB（换头），回放时也会照做。
+- **机构动作也一起重放**：录像里按过的收球、发射、吐球都会照做。LB 换头不用管：录的是翻转之后
+  真正下发给电机的左右输出，回放时原样输出。
 
 需要真正稳定、能自我纠偏的自动时，再加 Pigeon 2 做航向闭环，或者上 PathPlanner。
 
@@ -297,6 +314,7 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 
 > 这些值存在 `Tunables.java` 里，**重启后回到 `Constants.java` 的默认值**。
 > 调满意了记得把数字抄回 `Constants`，不然下次开机就没了。
+> 面板上填进去的 NaN / 无穷大会被忽略（沿用上一个值），两个 duty 会被限制在 0 ~ 1。
 
 ### 建议的版面
 

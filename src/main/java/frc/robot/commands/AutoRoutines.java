@@ -51,9 +51,7 @@ public class AutoRoutines {
    */
   public Command driveTest() {
     return Commands.sequence(
-            m_drive.driveDistance(2.0),
-            m_drive.turnInPlace(90.0),
-            m_drive.driveDistance(1.0))
+            m_drive.driveDistance(2.0), m_drive.turnInPlace(90.0), m_drive.driveDistance(1.0))
         .withName("Auto/DriveTest");
   }
 
@@ -65,8 +63,7 @@ public class AutoRoutines {
    */
   public Command shootOnly() {
     return Commands.sequence(
-            m_dumper.shootCommand().withTimeout(2.0),
-            Commands.runOnce(m_dumper::stopAll))
+            m_dumper.shootCommand().withTimeout(2.0), Commands.runOnce(m_dumper::stopAll))
         .withName("Auto/ShootOnly");
   }
 
@@ -117,7 +114,6 @@ public class AutoRoutines {
 
   /** 自动开始时才决定槽位：读十字键当前选中的那一条。 */
   public Command recordedPath(IntSupplier slotSupplier) {
-    return new PlayRecordingCommand(m_drive, m_dumper, slotSupplier)
-        .withName("Auto/RecSelected");
+    return new PlayRecordingCommand(m_drive, m_dumper, slotSupplier).withName("Auto/RecSelected");
   }
 }
