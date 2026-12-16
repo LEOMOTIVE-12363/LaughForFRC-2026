@@ -22,8 +22,14 @@ public final class Constants {
 
     public static final boolean kRightInverted = true;
 
-    /** 如果左右转反了（推右却左转），把这里改成 true。 */
-    public static final boolean kInvertTurn = false;
+  /**
+   * 如果推摇杆向右、车却往左转，把这个改成 true。
+   *
+   * <p>手动驾驶和自动的 {@code turnInPlace} 都会跟着镜像，两边方向始终一致。
+   * 差速底盘直行正常时转向不会单独反；真反了一般是 {@code kLeftInverted} /
+   * {@code kRightInverted} 配错，先查那两个。
+   */
+  public static final boolean kInvertTurn = false;
 
     // ---- 手感 ----
     /** 摇杆死区，防止松手后机器人自己爬。 */
@@ -172,8 +178,15 @@ public final class Constants {
      */
     public static final double kRecordedSpinUpTimeoutSec = 2.0;
 
-    /** 机构总减速比：电机转 N 圈，roller 转 1 圈就填 N。直连填 1。 */
-    public static final double kShooterGearRatio = 1.0;
+  /**
+   * 机构总减速比：电机转 N 圈，roller 转 1 圈就填 N。直连填 1。
+   *
+   * <p>它只用来换算速度反馈（{@code SensorToMechanismRatio}），所以留 1.0 也能正常工作：
+   * 这时 {@code kShooterRps}、{@code kPreSpinRps}、{@code kEjectRps} 和 {@code kShooterKv}
+   * 都是电机侧的数值，前后一致。真填了 N 的话，转速要改成机构侧的（原来的 1/N），
+   * {@code kShooterKv} 和 {@code kShooterKp} 都要乘 N，目标转速得重新打靶。
+   */
+  public static final double kShooterGearRatio = 1.0;
 
     // ---- 速度环增益（Slot0）----
     // 单位约定（Phoenix 6）：kS = 伏特，kV = 伏特/(转/秒)，kP = 伏特/(转/秒) 的误差。
