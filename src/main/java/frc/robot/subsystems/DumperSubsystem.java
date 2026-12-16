@@ -1,0 +1,416 @@
+package frc.robot.subsystems;
+
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.DutyCycleOut;
+import com.ctre.phoenix6.controls.Follower;
+import com.ctre.phoenix6.controls.VelocityVoltage;
+import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.signals.InvertedValue;
+import com.ctre.phoenix6.signals.MotorAlignmentValue;
+import com.ctre.phoenix6.signals.NeutralModeValue;
+import edu.wpi.first.networktables.BooleanPublisher;
+import edu.wpi.first.networktables.DoublePublisher;
+import edu.wpi.first.networktables.NetworkTableInstance;
+import edu.wpi.first.wpilibj.Timer;
+import edu.wpi.first.wpilibj2.command.Command;
+import edu.wpi.first.wpilibj2.command.Commands;
+import edu.wpi.first.wpilibj2.command.SubsystemBase;
+import frc.robot.Constants;
+import frc.robot.Tunables;
+
+/**
+ * Dumper：intake roller（收球）+ 两颗 feed（送球）+ 一颗主 roller（发射轮）。
+ *
+ * <p>策略：
+ *
+ * <ul>
+ *   <li>收球：intake 转，feed 低速辅助把球吞进去
+ *   <li>发射：主 roller 先闭环加速到目标转速，<b>到速之后</b>才让 feed 送球
+ *   <li>往回发射：同一个出口，换成 {@code kEjectRps} 的低转速，同样等到速才送球
+ *   <li>反转：卡球时一键全部反转
+ * </ul>
+ *
+ * <p>主 roller 用 TalonFX 板载速度环（{@link VelocityVoltage}），而不是在 roboRIO 上
+ * 跑 PID：CAN 延迟小、20ms 周期不会拖累控制精度，代码也更短。
+ */
+public class DumperSubsystem extends SubsystemBase {
+
+  private final TalonFX m_intake = new TalonFX(Constants.Dumper.kIntakeId);
+  private final TalonFX m_feedLeader = new TalonFX(Constants.Dumper.kFeedLeaderId);
+  private final TalonFX m_feedFollower = new TalonFX(Constants.Dumper.kFeedFollowerId);
+  private final TalonFX m_shooter = new TalonFX(Constants.Dumper.kShooterId);
+
+  private final DutyCycleOut m_intakeOut = new DutyCycleOut(0);
+  private final DutyCycleOut m_feedOut = new DutyCycleOut(0);
+  private final DutyCycleOut m_shooterOut = new DutyCycleOut(0);
+  private final VelocityVoltage m_shooterVelocity = new VelocityVoltage(0);
+
+  /** 当前目标转速，0 表示没在要求加速。 */
+  private double m_targetRps = 0;
+
+  /**
+   * 发射"已上速"锁存。
+   *
+   * <p>球撞上发射轮会瞬间掉速，如果按"实时到速"来判断，feed 会一顿一顿地送球，
+   * 所以一旦上过速就保持送球，直到松开按键。
+   */
+  private boolean m_feedLatched = false;
+
+  /** 最近一次下发的机构输出，录制自动路径时需要读取。 */
+  private double m_lastIntakeDuty = 0;
+
+  private double m_lastFeedDuty = 0;
+
+  /** 回放录像时，本次发射开始等速的时刻（秒）；-1 表示没在等。 */
+  private double m_recordedSpinUpStart = -1;
+
+  /** 回放录像时，本次发射是否已经放行送球。 */
+  private boolean m_recordedFeedArmed = false;
+
+  /** 预起速开关：X 键切换，开启后飞轮保持空转，随时可以喂球。 */
+  private boolean m_preSpin = false;
+
+  // 遥测：在 Elastic / AdvantageScope 里直接看数据，比猜快得多
+  private final DoublePublisher m_rpsPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Dumper/ShooterRps").publish();
+  private final DoublePublisher m_targetPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Dumper/ShooterTargetRps").publish();
+  private final BooleanPublisher m_atSpeedPub =
+      NetworkTableInstance.getDefault().getBooleanTopic("/Dumper/ShooterAtSpeed").publish();
+  private final BooleanPublisher m_preSpinPub =
+      NetworkTableInstance.getDefault().getBooleanTopic("/Dumper/PreSpin").publish();
+
+  public DumperSubsystem() {
+    configureIntake();
+    configureFeed();
+    configureShooter();
+
+    // 跟随电机只设置一次：之后 leader 收到什么，follower 就跟着输出什么
+    m_feedFollower.setControl(
+        new Follower(
+            m_feedLeader.getDeviceID(),
+            Constants.Dumper.kFeedFollowerOpposed
+                ? MotorAlignmentValue.Opposed
+                : MotorAlignmentValue.Aligned));
+
+    stopAll();
+  }
+
+  // ------------------------------------------------------------------
+  // 配置
+  // ------------------------------------------------------------------
+
+  private TalonFXConfiguration baseConfig(boolean inverted, NeutralModeValue neutralMode) {
+    var config = new TalonFXConfiguration();
+    config.MotorOutput.NeutralMode = neutralMode;
+    config.MotorOutput.Inverted =
+        inverted ? InvertedValue.Clockwise_Positive : InvertedValue.CounterClockwise_Positive;
+    config.CurrentLimits.StatorCurrentLimit = Constants.Dumper.kIntakeStatorLimit;
+    config.CurrentLimits.StatorCurrentLimitEnable = true;
+    config.CurrentLimits.SupplyCurrentLimit = Constants.Dumper.kIntakeSupplyLimit;
+    config.CurrentLimits.SupplyCurrentLimitEnable = true;
+    return config;
+  }
+
+  private void configureIntake() {
+    m_intake.getConfigurator().apply(
+        baseConfig(Constants.Dumper.kIntakeInverted, NeutralModeValue.Brake));
+    // 仪表盘要显示实时转速，默认 4 Hz 太卡
+    m_intake.getVelocity().setUpdateFrequency(20);
+  }
+
+  private void configureFeed() {
+    var config = baseConfig(Constants.Dumper.kFeedLeaderInverted, NeutralModeValue.Brake);
+    m_feedLeader.getConfigurator().apply(config);
+
+    // follower 的方向完全由 MotorAlignmentValue 决定，所以这里故意保持 inverted = false，
+    // 避免"反转 + Opposed"叠成两倍反转。
+    m_feedFollower.getConfigurator().apply(baseConfig(false, NeutralModeValue.Brake));
+
+    m_feedLeader.getVelocity().setUpdateFrequency(20);
+  }
+
+  private void configureShooter() {
+    var config = new TalonFXConfiguration();
+
+    // Coast：松手后让飞轮自然滑停。用 Brake 会把能量全灌回电机，又吵又容易报警。
+    config.MotorOutput.NeutralMode = NeutralModeValue.Coast;
+    config.MotorOutput.Inverted =
+        Constants.Dumper.kShooterInverted
+            ? InvertedValue.Clockwise_Positive
+            : InvertedValue.CounterClockwise_Positive;
+
+    // 把"电机转数"换算成"机构转数"：填了之后 setpoint 就是 roller 的 rps
+    config.Feedback.SensorToMechanismRatio = Constants.Dumper.kShooterGearRatio;
+
+    config.Slot0.kS = Constants.Dumper.kShooterKs;
+    config.Slot0.kV = Constants.Dumper.kShooterKv;
+    config.Slot0.kP = Constants.Dumper.kShooterKp;
+    config.Slot0.kI = Constants.Dumper.kShooterKi;
+    config.Slot0.kD = Constants.Dumper.kShooterKd;
+
+    config.CurrentLimits.StatorCurrentLimit = Constants.Dumper.kShooterStatorLimit;
+    config.CurrentLimits.StatorCurrentLimitEnable = true;
+    config.CurrentLimits.SupplyCurrentLimit = Constants.Dumper.kShooterSupplyLimit;
+    config.CurrentLimits.SupplyCurrentLimitEnable = true;
+
+    m_shooter.getConfigurator().apply(config);
+
+    // 速度信号默认 4Hz，判断"到速"太迟钝，提到 50Hz（只是 CAN 负担，可控）
+    m_shooter.getVelocity().setUpdateFrequency(50);
+  }
+
+  // ------------------------------------------------------------------
+  // 收球
+  // ------------------------------------------------------------------
+
+  /** 所有机构输出都走这两个方法，顺便记住最后值，供录制使用。 */
+  private void setIntake(double duty) {
+    m_lastIntakeDuty = duty;
+    m_intake.setControl(m_intakeOut.withOutput(duty));
+  }
+
+  private void setFeed(double duty) {
+    m_lastFeedDuty = duty;
+    m_feedLeader.setControl(m_feedOut.withOutput(duty));
+  }
+
+  public double getIntakeDuty() {
+    return m_lastIntakeDuty;
+  }
+
+  public double getFeedDuty() {
+    return m_lastFeedDuty;
+  }
+
+  public double getShooterTargetRps() {
+    return m_targetRps;
+  }
+
+  public void startIntake() {
+    setIntake(Tunables.intakeDuty);
+    setFeed(Constants.Dumper.kFeedAssistDuty);
+  }
+
+  public void stopIntake() {
+    setIntake(0);
+    setFeed(0);
+  }
+
+  // ------------------------------------------------------------------
+  // 发射
+  // ------------------------------------------------------------------
+
+  /** 只加速，不送球。用于赛前预转、或听到球在仓里想先"上膛"。 */
+  public void beginSpinUp() {
+    m_targetRps = Tunables.preSpinRps;
+    m_shooter.setControl(m_shooterVelocity.withVelocity(m_targetRps));
+  }
+
+  private void runShootCycle() {
+    runShotCycle(Tunables.shooterRps, Tunables.feedDuty);
+  }
+
+  /**
+   * 正常发射和往回发射共用的"上速 -> 锁存 -> 送球"循环。
+   *
+   * <p>两者的区别只有目标转速和 feed 出力，控制逻辑完全一致。
+   *
+   * <p><b>锁存是单向的，这是有意的</b>：只在"第一次到速"时把 {@code m_feedLatched} 置 true，
+   * 之后无论球撞上来把转速压掉多少，feed 都持续送球、绝不因为掉速而中断。
+   * 掉速后的出球一致性靠调 feed 出力解决，而不是靠"掉速就停喂"——后者会让球一顿一顿地出去。
+   * 不要把这行改成实时判断。
+   */
+  private void runShotCycle(double targetRps, double feedDuty) {
+    m_targetRps = targetRps;
+    m_shooter.setControl(m_shooterVelocity.withVelocity(targetRps));
+
+    if (!m_feedLatched && isShooterAtSpeed()) {
+      m_feedLatched = true;
+    }
+    setFeed(m_feedLatched ? feedDuty : 0);
+  }
+
+  public double getShooterRps() {
+    return m_shooter.getVelocity().getValueAsDouble();
+  }
+
+  public double getIntakeRps() {
+    return m_intake.getVelocity().getValueAsDouble();
+  }
+
+  public double getFeedRps() {
+    return m_feedLeader.getVelocity().getValueAsDouble();
+  }
+
+  public boolean isShooterAtSpeed() {
+    // 0 表示"没有要求转速"，此时永远不算到速；用 != 0 而不是 > 0，
+    // 是为了以后想用负转速（反向）时不用改这里。
+    return m_targetRps != 0
+        && Math.abs(getShooterRps() - m_targetRps) <= Constants.Dumper.kShooterToleranceRps;
+  }
+
+  private void stopShooterOnly() {
+    m_targetRps = 0;
+    m_shooter.setControl(m_shooterOut.withOutput(0));
+  }
+
+  // ------------------------------------------------------------------
+  // 回放录制（整段自动）
+  // ------------------------------------------------------------------
+
+  /**
+   * 按录像里的机构状态驱动。
+   *
+   * <p>feed 不是照搬录像里的占空比：录像里"开始送球"只是一个时间点，
+   * 回放时仍然要求飞轮先到速（超过 {@code kRecordedSpinUpTimeoutSec} 才放行），
+   * 这样电池电压偏低时也不会打软。
+   */
+  public void applyRecorded(double intakeDuty, double feedDuty, double shooterRps) {
+    setIntake(intakeDuty);
+
+    if (shooterRps == 0) {
+      m_targetRps = 0;
+      m_recordedSpinUpStart = -1;
+      m_recordedFeedArmed = false;
+      m_shooter.setControl(m_shooterOut.withOutput(0));
+    } else {
+      m_targetRps = shooterRps;
+      m_shooter.setControl(m_shooterVelocity.withVelocity(shooterRps));
+
+      if (m_recordedSpinUpStart < 0) {
+        m_recordedSpinUpStart = Timer.getFPGATimestamp();
+      }
+      if (!m_recordedFeedArmed
+          && (isShooterAtSpeed()
+              || Timer.getFPGATimestamp() - m_recordedSpinUpStart
+                  >= Constants.Dumper.kRecordedSpinUpTimeoutSec)) {
+        m_recordedFeedArmed = true;
+      }
+    }
+
+    boolean readyToFeed = shooterRps == 0 || m_recordedFeedArmed;
+    setFeed(feedDuty > 0 && !readyToFeed ? 0 : feedDuty);
+  }
+
+  // ------------------------------------------------------------------
+  // 预起速（X 键切换）
+  // ------------------------------------------------------------------
+
+  public void setPreSpin(boolean on) {
+    m_preSpin = on;
+    if (on) {
+      beginSpinUp();
+    } else if (!m_feedLatched) {
+      // 正在喂球时不要把飞轮掐掉，等松手后的 finallyDo 再处理
+      stopShooterOnly();
+    }
+  }
+
+  public boolean isPreSpin() {
+    return m_preSpin;
+  }
+
+  // ------------------------------------------------------------------
+  // 往回发射（RB 按住）
+  // ------------------------------------------------------------------
+
+  /** 和正常发射同一套逻辑，只是目标转速换成 Tunables.ejectRps。 */
+  private void runEjectCycle() {
+    setIntake(Constants.Dumper.kEjectIntakeDuty);
+    runShotCycle(Tunables.ejectRps, Constants.Dumper.kEjectFeedDuty);
+  }
+
+  private void beginEject() {
+    m_feedLatched = false; // 每次重新按都要重新等上速，不能沿用上一发的锁存
+  }
+
+  private void endEject() {
+    m_feedLatched = false;
+    setFeed(0);
+    setIntake(0);
+    if (m_preSpin) {
+      beginSpinUp();
+    } else {
+      stopShooterOnly();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 停止 / 反转
+  // ------------------------------------------------------------------
+
+  public void stopAll() {
+    m_feedLatched = false;
+    m_preSpin = false;
+    m_targetRps = 0;
+    m_recordedSpinUpStart = -1;
+    m_recordedFeedArmed = false;
+    setIntake(0);
+    setFeed(0);
+    m_shooter.setControl(m_shooterOut.withOutput(0));
+  }
+
+  /** 卡球：intake 和 feed 一起反转把球吐出来。 */
+  public void reverseAll() {
+    setIntake(Constants.Dumper.kUnjamDuty);
+    setFeed(Constants.Dumper.kUnjamDuty);
+  }
+
+  // ------------------------------------------------------------------
+  // 命令
+  // ------------------------------------------------------------------
+
+  /** 按住：收球。 */
+  public Command intakeCommand() {
+    return Commands.startEnd(this::startIntake, this::stopIntake, this).withName("Intake");
+  }
+
+  /** 按住：加速 -> 到速后送球发射。松手后若预起速仍开着，飞轮继续空转。 */
+  public Command shootCommand() {
+    return Commands.run(this::runShootCycle, this)
+        .finallyDo(
+            () -> {
+              m_feedLatched = false;
+              setFeed(0);
+              if (m_preSpin) {
+                beginSpinUp();
+              } else {
+                stopShooterOnly();
+              }
+            })
+        .withName("Shoot");
+  }
+
+  /** 按住：往回发射。同样先上速、到速后才送球，只是用 {@code kEjectRps}。 */
+  public Command ejectCommand() {
+    return Commands.run(this::runEjectCycle, this)
+        .beforeStarting(this::beginEject)
+        .finallyDo(this::endEject)
+        .withName("Eject");
+  }
+
+  /** 按一次：切换飞轮预起速。开着的时候松手也会保持空转。 */
+  public Command togglePreSpinCommand() {
+    // 故意不加 subsystem 依赖：否则按 X 会打断正在进行的发射
+    return Commands.runOnce(() -> setPreSpin(!m_preSpin)).withName("TogglePreSpin");
+  }
+
+  /** 按住：反转吐球。 */
+  public Command unjamCommand() {
+    return Commands.startEnd(this::reverseAll, this::stopAll, this).withName("Unjam");
+  }
+
+  /** 按一下：全部停。 */
+  public Command stopCommand() {
+    return Commands.runOnce(this::stopAll, this).withName("StopDumper");
+  }
+
+  @Override
+  public void periodic() {
+    m_rpsPub.set(getShooterRps());
+    m_targetPub.set(m_targetRps);
+    m_atSpeedPub.set(isShooterAtSpeed());
+    m_preSpinPub.set(m_preSpin);
+  }
+}

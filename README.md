@@ -1,0 +1,358 @@
+# FRC 手动代码：六轮差速 + Dumper（收球 / 发射）
+
+Java + WPILib 命令式框架 + Phoenix 6（Kraken X60 / TalonFX）。
+
+```
+src/main/java/frc/robot/
+├── Main.java                    程序入口（不要改）
+├── Robot.java                   生命周期，每 20ms 跑 CommandScheduler
+├── RobotContainer.java          ★ 装配子系统 + 绑定按键 + 自动选择器
+├── Constants.java               ★ 所有 CAN ID / 方向 / 速度 / PID 集中在这
+├── auto/
+│   ├── RecordedPath.java        录制数据 + 存读 CSV + 插值
+│   ├── PathRecorder.java        按一下开始录、再按一下存盘
+│   └── PlayRecordingCommand.java 回放
+├── commands/
+│   └── AutoRoutines.java        自动的雏形，成套动作
+└── subsystems/
+    ├── DriveSubsystem.java      差速驱动 + 编码器距离/角度闭环
+    └── DumperSubsystem.java     intake + 2 feed + 主 roller（板载速度环）
+```
+
+---
+
+## 1. 怎么并进你的项目（5 步）
+
+1. 打开 WPILib VS Code → `WPILib: Create a New Project` → 模板选 **Java** → 填队号 → 生成。
+2. **加 Phoenix 6 库**：命令面板 `WPILib: Manage Vendor Libraries` → `Install new libraries (online)` → 粘贴
+   `https://maven.ctr-electronics.com/release/com/ctre/phoenix6/latest/Phoenix6-frc2026-latest.json`
+   （2027 换成对应年份的 json）。
+3. 把本目录下的 `src/main/java/frc/robot/` **整个覆盖**到新项目里（`Main.java` 直接覆盖，没问题）。
+4. 打开 `Constants.java`，按你的实际接线改 **CAN ID** 和 **方向**（见第 3 节）。
+5. `./gradlew build` 先确认能编译，再 `./gradlew deploy` 部署。
+
+> 如果 `./gradlew` 报 `finallyDo` 参数不匹配，把
+> `DumperSubsystem.java` 里的 `.finallyDo(this::stopAll)`
+> 改成 `.finallyDo(true, this::stopAll)` 即可（旧版本 API）。
+
+---
+
+## 2. 按键（Xbox 手柄，port 0）
+
+| 操作 | 按键 | 行为 |
+|---|---|---|
+| 驾驶 | 左摇杆 Y / 右摇杆 X | 前后 / 转向，带死区 + 平方输入 |
+| 收球 | 按住 **LT** | intake 全速 + feed 低速辅助吸入 |
+| 发射 | 按住 **RT** | 主 roller 闭环加速 → **到速后** feed 才送球 |
+| 预起速 | 按一下 **X** | 切换开关：开启后飞轮保持空转，再按一次关闭 |
+| 往回发射 | 按住 **RB** | 飞轮用 `kEjectRps`，**到速后** feed 才送球 |
+| 换头 | 按一下 **LB** | 驾驶方向翻转（前后 + 转向同时镜像），再按一下翻回来 |
+| 吐球 | 按住 **Y** | intake + feed 同时反转 |
+| 全停 | **B** | 所有机构停（同时关掉预起速） |
+| 选自动 | **十字键 ← / ↑ / →** | 选第 1 / 2 / 3 条自动（`/Recorder/Slot` 看当前是第几条） |
+| 录制 | 按一下 **↓** | 开始 / 停止录制，整段存到当前这条 |
+| 调试收球 | **A** | 收 0.4 秒后自动停（一个人也能测） |
+
+**预起速和发射的配合**：X 开启后，按 RT 打完一发松手，飞轮会**继续保持在发射转速**，
+下一发不用重新加速；按 X 或 B 才真正停下来。这是刻意的，比赛中能省 1 秒多。
+
+**换头（LB）**：按一下，前后和转向同时镜像，等同于驾驶员站到车的另一头；再按一下翻回来。
+当前状态在 Elastic 的 `/Drive/Flipped` 里可见。**每次 teleop 开始会自动复位成正向**，
+避免上一局忘了翻回来、下一局一推杆就倒着冲出去。
+
+---
+
+## 3. 必须按实际硬件改的常量
+
+```java
+// Constants.Drive
+kLeftMotorId / kRightMotorId      // CAN ID
+kLeftInverted / kRightInverted    // 推摇杆前进却后退 -> 反过来
+kInvertTurn                      // 左右转反了 -> true
+
+// Constants.Dumper
+kIntakeId / kFeedLeaderId / kFeedFollowerId / kShooterId
+kIntakeInverted / kFeedLeaderInverted / kShooterInverted
+kFeedFollowerOpposed              // 两颗 feed 镜像安装 -> true
+kShooterGearRatio                 // 电机转 N 圈 roller 转 1 圈就填 N
+kShooterRps                       // 正常发射，打靶定出来的目标转速
+
+// 往回发射（独立于正常发射的一套参数）
+kEjectRps                         // eject 飞轮转速，通常比 kShooterRps 低 10~30
+kEjectFeedDuty                    // eject 时 feed 出力
+kEjectIntakeDuty                  // eject 时 intake 出力，正常保持 0
+
+// Constants.Drive（自动要用）
+kDriveGearRatio / kWheelDiameterMeters   // 距离换算，必须标定
+kTrackWidthMeters                        // 原地转向的角度换算
+kAutoKp / kAutoKi / kAutoTolerance       // 位置环
+```
+
+**eject 和正常发射的关系**：同一个出口、同一套"上速 → 锁存 → 送球"逻辑，
+只有目标转速和 feed 出力不同。所以你只要打靶测出 `kEjectRps`，
+其余不用动；它同样会等飞轮到速才送球，打不准是转速没调对，不是逻辑问题。
+
+**方向怎么快速判断**：把机器人架起来（轮子离地、机构空载），在 Driver Station 的
+Test 模式里给单颗电机 +0.1 输出，看转向是否符合"收球往里、发射往外"。这一步花 10 分钟，
+能省掉后面两小时的抓狂。
+
+---
+
+## 4. 速度环是怎么写的
+
+主 roller 用 TalonFX **板载** `VelocityVoltage`，不在 roboRIO 上跑 PID：
+
+```java
+config.Slot0.kS = 0.15;   // 起转死区补偿（伏特）
+config.Slot0.kV = 0.12;   // 12V / 空载最高转速(rps)
+config.Slot0.kP = 0.35;   // 只留 P 修残差，先不要 I 和 D
+config.Feedback.SensorToMechanismRatio = kShooterGearRatio;
+
+m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
+```
+
+**为什么先 kV 再 kP**：kV 是"维持这个转速需要多少伏"，是物理必然；kP 只负责补
+摩擦、电压跌落这些残差。只调 kP 不设 kV，转速会随电池电压一路往下掉。
+
+**调参顺序**：
+1. `kS = 0, kV = 0, kP = 0` → 用 `DutyCycleOut` 给 12V，读 `getVelocity()` 的最高值，
+   得到 `kV = 12 / 最高转速`。
+2. 从 0 慢慢加电压，找到"刚好开始转"的电压值 → 填 `kS`。
+3. 填上 kS/kV，给目标转速，看 `/Dumper/ShooterRps` 的曲线：
+   - 稳态偏低 → 加 kP
+   - 来回振荡 → 减 kP
+   - 起转冲过头 → 加 kD 或降 kP
+4. 每次只改一个参数，改完记下来（写进仓库的 `docs/tuning.md`）。
+
+**遥测**：代码已经发布到 NT4 的 `/Dumper/ShooterRps`、`/Dumper/ShooterTargetRps`、
+`/Dumper/ShooterAtSpeed`，在 Elastic 或 AdvantageScope 里拖出来就能看。
+
+---
+
+## 5. 调试顺序（照这个来，别跳）
+
+1. **架空**：机器人上架子，轮子离地。
+2. **只测底盘**：前进、后退、左转、右转，四个方向都对，再下地。
+3. **单独测 intake**：按住 LT，确认 roller 往"吞球"方向转，且球能进去。
+4. **单独测 feed**：确认两颗 feed 是同向送球（`kFeedFollowerOpposed` 对不对）。
+5. **单独测主 roller**：按住 RT（或先按 X 预起速），看转速能不能稳定在 `kShooterRps` 附近。
+6. **合起来打靶**：按住 RT，注意听"先上速、再送球"的节奏；如果球被压扁/卡住，
+   把 `kFeedDuty` 从 0.95 降到 0.7 试。
+7. **下地整机**：先低速（`kMaxOutput = 0.5`）跑一遍，再恢复。
+
+---
+
+## 6. 自动：雏形怎么用
+
+自动代码分三层，改的时候只动最上面一层：
+
+| 层 | 文件 | 你现在要改什么 |
+|---|---|---|
+| 套路（做哪几件事） | `commands/AutoRoutines.java` | ★ 改距离、改顺序、加动作 |
+| 底层动作（怎么走） | `DriveSubsystem` 的 `driveDistance` / `turnInPlace` | 一般不用动 |
+| 参数（走多准） | `Constants.Drive` 的距离/角度/增益 | 标定一次就行 |
+
+**在 Elastic 里选自动**：开机后 `Auto Selector` 下拉框里选，默认是 `None`。
+比赛时只有被选中的那个会跑。
+
+**内置的几套**：
+
+- `Recorded (D-pad)` —— **免标定的那条路**，跑十字键选中的那一条，见第 7 节
+- `Drive Test (2m / 90deg / 1m)` —— 量距离和角度准不准（要标定时才用）
+- `Shoot Only` —— 原地发射一发
+- `Drive + Shoot` —— 预起速 + 走 1.8 米 + 发射
+- `Drive + Intake` —— 边走边吸（演示 `raceWith` 并行）
+
+### 标定（不标定自动一定不准）
+
+0. 先把 `kDriveGearRatio` 填成减速箱的真实传动比（六轮常见 6~10，**留 1.0 会只走 1/N**），
+   轮径按实际量的填。
+1. 跑 `Drive Test`，用卷尺量实际走了多远。
+2. 实际距离 / 代码距离 = 修正系数。比如代码写 2 米、实际走了 1.8 米，
+   就把 `kDriveGearRatio` 乘 2/1.8，或者把 `kWheelDiameterMeters` 按同比例调。
+3. 转 90 度实际只转了 70 度 → 把 `kTrackWidthMeters` 按 90/70 调大。
+   打滑是主要原因，不用怀疑代码。
+
+调试时盯 `/Drive/LeftMeters`、`/Drive/RightMeters` 两个数：**它们应该一起增长**。
+如果一边正一边负，说明某一侧电机方向反了（`kRightInverted`），自动会原地打转。
+
+### 加自己的自动
+
+```java
+public Command myAuto() {
+  return Commands.sequence(
+      m_drive.driveDistance(1.2),
+      m_drive.turnInPlace(-45),        // 负值 = 左转
+      m_dumper.shootCommand().withTimeout(2.0),
+      m_drive.driveDistance(0.8))
+    .withName("Auto/MyAuto");
+}
+```
+
+然后在 `RobotContainer.configureAutoChooser()` 里加一行 `addOption`。
+
+**以后的升级路径**：距离+角度足够应付"起点固定"的自动；需要走曲线、连续路径时，
+再接 PathPlanner，把 `m_drive` 的 `driveDistance` 换成 `AutoBuilder.followPath(...)` 即可。
+
+---
+
+## 7. 免标定方案：开一段就是自动（整段录制）
+
+不想标定减速比、轮径的时候用这个。原理很朴素：**录下手动开时各机构真正的输出，自动时原样重放**。
+因为录的是"已经算好的输出"，所以完全不需要知道轮子多大、减速比多少。
+
+**录的是整段动作**：底盘左右输出、intake、feed、飞轮目标转速，全都记进同一条时间轴。
+所以"走 → 停 → 打 → 走 → 吸球 → 走 → 打"这种完整流程，**一次录完就行**，不用拆分。
+
+### 用法（四步）
+
+1. 用**十字键 ← / ↑ / →** 选第 1 / 2 / 3 条（`/Recorder/Slot` 显示当前是第几条）。
+2. teleop 里按一下 **↓** 开始录（`/Recorder/Recording` 变 true）。
+3. 像平时一样把整套动作做一遍：开车、吸球、发射……**最多 15 秒**。
+4. 再按一下 **↓** 存盘，控制台打印 `已保存槽位 N：帧数 / 时长`。
+
+同一条重复录会直接覆盖，可以反复调。
+
+然后到 Elastic 的 `Auto Selector` 里选 **`Recorded (D-pad)`**，进自动按 enable，
+就会跑十字键当前选中的那一条。
+
+**不用重启**：文件是每次自动开始时现读的，录完直接进自动即可。
+
+### 发射时序不会被"录死"
+
+录进文件的是**飞轮目标转速**（rps），不是占空比。回放时：
+
+- 飞轮仍然走速度环，自动把转速维持住；
+- 送球之前**再等一次"到速"**（`kShooterToleranceRps`），最多等
+  `kRecordedSpinUpTimeoutSec`（默认 2.0 秒）。
+
+所以电池弱、飞轮起转慢的时候，程序会自动多等一会儿再喂球，不会打软。
+觉得还容易打软，就把 `kRecordedSpinUpTimeoutSec` 调大（比如 2.5）。
+
+### 文件在哪
+
+| 位置 | 用途 |
+|---|---|
+| `/home/lvuser/auto_recording_1/2/3.csv`（roboRIO） | 机器人上录的，重启不丢，重新刷机才没 |
+| `src/main/deploy/auto_recording_1/2/3.csv` | 想进 git 就放这，**优先级更高** |
+
+CSV 每行 6 列：`t,left,right,intake,feed,shooter`。
+
+仿真是桌面环境，录制文件会落在项目根目录，方便你在没有机器人时先把流程跑通。
+
+想把录好的路径存进仓库：用 WinSCP / FileZilla 连 `10.TE.AM.2`（用户名 `lvuser`、密码空），
+把文件拷到 `src/main/deploy/`，提交。以后部署代码就自动带着这条路径。
+
+### 15 秒预算
+
+整段只能录 15 秒（自动阶段就这么长）。录的时候**一次做完**，中间不要停太久——
+停着的时间也会被录进去。
+
+### 它的边界（重要）
+
+- **开环**：电量低、地面不同、轮胎磨损，轨迹都会偏。同一天、同一块电池、同一块场地最准。
+- **不会纠偏**：走歪了不会自己回来——录的就是"当时歪着走"的输出。
+- **机构动作也一起重放**：如果录像里中途按了 Y（吐球）或 LB（换头），回放时也会照做。
+
+需要真正稳定、能自我纠偏的自动时，再加 Pigeon 2 做航向闭环，或者上 PathPlanner。
+
+---
+
+## 8. Elastic 调试面板
+
+数据由 `dashboard/DebugDashboard.java` 发布，全部在 `/Dashboard` 下面。
+Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 topic 就行。
+
+### 只读：转速与状态
+
+| NT key | 内容 | 建议 widget |
+|---|---|---|
+| `/Dashboard/Intake/RPS` | intake 实测转速 | `Text Display` |
+| `/Dashboard/Feed/RPS` | feed 实测转速 | `Text Display` |
+| `/Dashboard/Shooter/RPS` | 飞轮实测转速 | `Text Display`（或 `Graph` 看曲线） |
+| `/Dashboard/Shooter/TargetRps` | 当前目标转速 | `Text Display` |
+| `/Dashboard/Shooter/ErrorRps` | 目标 − 实测 | `Text Display` |
+| `/Dashboard/Shooter/AtSpeed` | 是否到速 | `Boolean Box` |
+| `/Dashboard/Drive/Flipped` | 是否换头 | `Boolean Box` |
+| `/Dashboard/Auto/Slot` | 当前第几条自动 | `Text Display` |
+| `/Dashboard/Auto/Recording` | 是否在录 | `Boolean Box` |
+
+### 可改：面板上直接调
+
+用 **Number Slider**（或 `Text Display` 的数字输入框），拖动后**下一轮循环就生效**，不用重新部署。
+
+| NT key | 内容 | 范围建议 |
+|---|---|---|
+| `/Dashboard/Shooter/Setpoint/NormalRps` | 正常发射转速 | 0 ~ 120 |
+| `/Dashboard/Shooter/Setpoint/EjectRps` | 往回发射转速 | 0 ~ 120 |
+| `/Dashboard/Shooter/Setpoint/IdleRps` | 怠速（预起速 / 打完一发后空转） | 0 ~ 120 |
+| `/Dashboard/Dumper/FeedDuty` | 发射时 feed 出力 | 0 ~ 1 |
+| `/Dashboard/Dumper/IntakeDuty` | 收球时 intake 出力 | 0 ~ 1 |
+
+> 这些值存在 `Tunables.java` 里，**重启后回到 `Constants.java` 的默认值**。
+> 调满意了记得把数字抄回 `Constants`，不然下次开机就没了。
+
+### 建议的版面
+
+一个 `Tuning` tab，分三块：
+
+- **左**：Shooter RPS / Target / Error 三个 Number，外加 AtSpeed 指示灯
+- **中**：三个 Setpoint 滑块
+- **右**：FeedDuty / IntakeDuty 滑块 + Auto Slot / Recording
+
+调参时盯着 `ErrorRps`：稳态应该收敛到 ±2 以内，一直在正负之间来回跳说明 kP 大了。
+
+### 布局文件（可选，但值得做一次）
+
+**不需要 JSON 也能用**——手动 Add Widget 就行。但如果你想让版面跟着代码走、
+换电脑不用重摆，就把它存成文件：
+
+1. 在 Elastic 里按上面的表摆好 widget（只做一次）
+2. `File → Save Layout`，存成 `elastic-layout.json`
+3. 放到 `src/main/deploy/elastic-layout.json`，部署代码
+4. 以后任何一台电脑：`Ctrl+D`（Load Layout From Robot）→ 选它 → `Full Reload`
+
+`Robot.java` 的 `robotInit()` 里已经加了 `WebServer.start(5800, deployDir)`，
+机器人才会对外提供这个文件；不加这一行，`Ctrl+D` 里看不到它。
+
+> 我**没有**直接生成这个 json：它的 schema 跟着 Elastic 版本变，
+> 猜错一个字段整个导入就失败，反而更费时间。
+> "在 UI 里摆一次再导出"永远和你装的版本一致。
+
+### Widget 类型速查
+
+| 用途 | Elastic 里的类型 | 关键属性 |
+|---|---|---|
+| 显示数字（转速/误差） | `Text Display` | `topic`, `period` |
+| 大字号显示 | `Large Text Display` | `topic`, `period` |
+| 可拖动的参数 | `Number Slider` | `topic`, `min_value`, `max_value`, `divisions`, `publish_all` |
+| 只读条形图 | `Number Bar` | `topic`, `min_value`, `max_value` |
+| 是否到速 | `Boolean Box` | `topic`, `true_color`, `false_color` |
+| 转速曲线 | `Graph` | `topic`, `time_displayed`, `min_value`, `max_value` |
+| 自动选择器 | `ComboBox Chooser` | `topic` = `/SmartDashboard/Auto Selector` |
+
+滑块建议设：三个飞轮转速 `0 ~ 120`、`divisions` 60；两个 duty `0 ~ 1`、`divisions` 20。
+`publish_all` 打开的话拖动过程中就会持续发值，关掉则松手才发——调参时开着更好用。
+
+---
+
+## 9. 已知取舍 / 下一步可以做的
+
+- **没有限位开关**：靠电流限制保护，如果机构有硬限位，建议加 `DigitalInput`。
+- **卡球自动反转**：现在靠人按 Y。进阶可以用 `getStatorCurrent()` 判断堵转，自动反转 200ms。
+- **没有里程计/陀螺仪**：自动走的是"相对距离"，几米内够用；距离长了会累积偏差。
+  要做直线纠偏和全向定位，加 Pigeon 2 + `DifferentialDriveOdometry`。
+- **没有 SysId 辨识**：kS/kV 是手估的，有机器人后跑一次 SysId 会准很多。
+- **自动是"开环拼接"**：距离+角度，没有路径规划。走曲线/连续路径再接 PathPlanner。
+- **录制回放也是开环**：见第 7 节，换电池/换场地会漂，这是原理决定的，不是 bug。
+- **六轮差速转弯会"搓地"**：中间轮横向摩擦大，原地转向电流高，属正常现象，别把电流限制调太高。
+
+---
+
+## 10. 安全
+
+- 第一次上电前，**把机器人架起来**，手放急停旁边。
+- 电流限制先用保守值（底盘 70A 定子 / 45A 供电；X44 的飞轮 50A/30A、intake 和 feed 40A/25A），
+  频繁顶 120A 主断路器再往上加。
+- 任何 `stopAll()` 只停机构，**不停底盘**——底盘由摇杆控制，这是有意的：
+  比赛中不要让一个按键把车锁死。
