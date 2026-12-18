@@ -1,11 +1,15 @@
 package frc.robot.dashboard;
 
 import edu.wpi.first.math.MathUtil;
+import edu.wpi.first.networktables.BooleanEntry;
 import edu.wpi.first.networktables.BooleanPublisher;
+import edu.wpi.first.networktables.BooleanTopic;
 import edu.wpi.first.networktables.DoubleEntry;
 import edu.wpi.first.networktables.DoublePublisher;
+import edu.wpi.first.networktables.DoubleTopic;
 import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
+import frc.robot.Constants;
 import frc.robot.Tunables;
 import frc.robot.auto.PathRecorder;
 import frc.robot.subsystems.DriveSubsystem;
@@ -22,7 +26,11 @@ import frc.robot.subsystems.DumperSubsystem;
  * </ul>
  *
  * <p>可改参数每 20ms 从 NetworkTables 抄回 {@link Tunables}，所以面板上拖动滑块，
- * 机器人下一轮循环就会用新值。重启后回到 {@code Constants} 里的默认值。
+ * 机器人下一轮循环就会用新值。
+ *
+ * <p>其中两项重启后保留：飞轮目标转速（{@code Shooter/Setpoint/NormalRps}）和反卡球开关
+ * （{@code Shooter/AntiJam}）。它们是 NetworkTables 的 persistent entry，机器人程序重启后
+ * 上次存的值会还回来，面板上不用重调。其余可改参数重启后回到 {@code Constants} 里的默认值。
  */
 public class DebugDashboard extends SubsystemBase {
 
@@ -45,13 +53,17 @@ public class DebugDashboard extends SubsystemBase {
   private final BooleanPublisher m_recording = boolPub("Auto/Recording");
   private final DoublePublisher m_autoSlot = doublePub("Auto/Slot");
 
-  // ---- 可改：三个飞轮设定 ----
+  // ---- 可改：三个飞轮设定（目标转速持久化，重启后保留）----
   private final DoubleEntry m_normalRps =
-      doubleEntry("Shooter/Setpoint/NormalRps", Tunables.shooterRps);
+      persistentDoubleEntry("Shooter/Setpoint/NormalRps", Tunables.shooterRps);
   private final DoubleEntry m_ejectRps =
       doubleEntry("Shooter/Setpoint/EjectRps", Tunables.ejectRps);
   private final DoubleEntry m_idleRps =
       doubleEntry("Shooter/Setpoint/IdleRps", Tunables.preSpinRps);
+
+  // ---- 可改：反卡球开关（持久化）----
+  private final BooleanEntry m_antiJam =
+      persistentBooleanEntry("Shooter/AntiJam", Tunables.antiJam);
 
   // ---- 可改：机构出力 ----
   private final DoubleEntry m_feedDuty = doubleEntry("Dumper/FeedDuty", Tunables.feedDuty);
@@ -75,14 +87,71 @@ public class DebugDashboard extends SubsystemBase {
     return NetworkTableInstance.getDefault().getDoubleTopic(PREFIX + name).getEntry(defaultValue);
   }
 
+  private static DoubleEntry persistentDoubleEntry(String name, double defaultValue) {
+    return persistentDoubleEntry(NetworkTableInstance.getDefault(), name, defaultValue);
+  }
+
+  private static BooleanEntry persistentBooleanEntry(String name, boolean defaultValue) {
+    return persistentBooleanEntry(NetworkTableInstance.getDefault(), name, defaultValue);
+  }
+
+  /**
+   * 持久化的可写参数：先发布默认值，再标成 persistent，顺序不能反。
+   *
+   * <p>没发布过的 topic 标持久不生效，先标持久再发布也不生效——两种写法单测都试过，值都不会
+   * 存盘。标好之后 NT 服务器会把这个值存盘，机器人程序重启时把上次的值还回来。
+   *
+   * <p>带实例参数的重载给单测用：在进程内起一个 NT 服务器，就能验证"重启后还在"。
+   */
+  static DoubleEntry persistentDoubleEntry(
+      NetworkTableInstance inst, String name, double defaultValue) {
+    DoubleTopic topic = inst.getDoubleTopic(PREFIX + name);
+    DoubleEntry entry = topic.getEntry(defaultValue);
+    entry.setDefault(defaultValue);
+    topic.setPersistent(true);
+    return entry;
+  }
+
+  static BooleanEntry persistentBooleanEntry(
+      NetworkTableInstance inst, String name, boolean defaultValue) {
+    BooleanTopic topic = inst.getBooleanTopic(PREFIX + name);
+    BooleanEntry entry = topic.getEntry(defaultValue);
+    entry.setDefault(defaultValue);
+    topic.setPersistent(true);
+    return entry;
+  }
+
   /** 面板抄回来的值非法（NaN / 无穷大）就保留代码里的上一个值。 */
   static double finiteOrDefault(double value, double fallback) {
     return Double.isFinite(value) ? value : fallback;
   }
 
+  /** 飞轮转速再限制到 {@code kShooterMinRps} ~ {@code kShooterMaxRps}，防止手滑填出反向或超速。 */
+  static double rpsOrDefault(double value, double fallback) {
+    return MathUtil.clamp(
+        finiteOrDefault(value, fallback),
+        Constants.Dumper.kShooterMinRps,
+        Constants.Dumper.kShooterMaxRps);
+  }
+
   /** 出力类再限制到 0~1，防止手滑填出反向或超限的输出。 */
   static double dutyOrDefault(double value, double fallback) {
     return MathUtil.clamp(finiteOrDefault(value, fallback), 0.0, 1.0);
+  }
+
+  /**
+   * 读回一个飞轮设定值；值被动过手脚（非法或越界）就把夹回来的值写回面板，滑条跟着弹回。
+   *
+   * @param entry 面板上的那个参数
+   * @param previous 代码里的上一个值，面板上的值非法时用它
+   */
+  static double copyRps(DoubleEntry entry, double previous) {
+    double requested = entry.get(previous);
+    double sanitized = rpsOrDefault(requested, previous);
+    if (sanitized != requested) {
+      entry.set(sanitized);
+    }
+    return sanitized;
   }
 
   @Override
@@ -103,12 +172,13 @@ public class DebugDashboard extends SubsystemBase {
     m_autoSlot.set(m_recorder.getSlot());
 
     // ---- 可改参数：从面板抄回代码 ----
-    // 面板上手滑填错（NaN、无穷大）不进电机，沿用上一个合法值；出力类再限制到 0~1
-    Tunables.shooterRps =
-        finiteOrDefault(m_normalRps.get(Tunables.shooterRps), Tunables.shooterRps);
-    Tunables.ejectRps = finiteOrDefault(m_ejectRps.get(Tunables.ejectRps), Tunables.ejectRps);
-    Tunables.preSpinRps = finiteOrDefault(m_idleRps.get(Tunables.preSpinRps), Tunables.preSpinRps);
+    // 面板上手滑填错（NaN、无穷大）不进电机，沿用上一个合法值；飞轮转速再夹到上下限之间，
+    // 出力类再限制到 0~1。被夹过的值写回面板，所以滑条不会停在出界的位置上
+    Tunables.shooterRps = copyRps(m_normalRps, Tunables.shooterRps);
+    Tunables.ejectRps = copyRps(m_ejectRps, Tunables.ejectRps);
+    Tunables.preSpinRps = copyRps(m_idleRps, Tunables.preSpinRps);
     Tunables.feedDuty = dutyOrDefault(m_feedDuty.get(Tunables.feedDuty), Tunables.feedDuty);
     Tunables.intakeDuty = dutyOrDefault(m_intakeDuty.get(Tunables.intakeDuty), Tunables.intakeDuty);
+    Tunables.antiJam = m_antiJam.get(Tunables.antiJam);
   }
 }

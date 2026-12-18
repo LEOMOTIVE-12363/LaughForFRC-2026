@@ -8,7 +8,7 @@ src/main/java/frc/robot/
 ├── Robot.java                   生命周期，每 20ms 跑 CommandScheduler
 ├── RobotContainer.java          ★ 装配子系统 + 绑定按键 + 自动选择器
 ├── Constants.java               ★ 所有 CAN ID / 方向 / 速度 / PID 集中在这
-├── Tunables.java                Elastic 面板可实时改的参数（重启回默认值）
+├── Tunables.java                Elastic 面板可实时改的参数（两项持久化，其余重启回默认值）
 ├── auto/
 │   ├── RecordedPath.java        录制数据 + 存读 CSV + 插值
 │   ├── PathRecorder.java        按一下开始录、再按一下存盘
@@ -20,8 +20,11 @@ src/main/java/frc/robot/
 │   └── DebugDashboard.java      Elastic 调试面板的数据源（第 8 节）
 └── subsystems/
     ├── DriveSubsystem.java      差速驱动 + 编码器距离/角度闭环
-    └── DumperSubsystem.java     intake + 2 feed + 主 roller（板载速度环）
+    ├── DumperSubsystem.java     intake + 2 feed + 主 roller（板载速度环）
+    └── FeedGate.java            一发球的送球决策：到速锁存 + 反卡球（有单测）
 ```
+
+`src/main/deploy/elastic-layout.json` 是仓库自带的 Elastic 布局：飞轮目标转速滑条 + 反卡球开关（第 8 节）。
 
 ---
 
@@ -32,7 +35,8 @@ src/main/java/frc/robot/
    `https://maven.ctr-electronics.com/release/com/ctre/phoenix6/latest/Phoenix6-frc2026-latest.json`
    （2027 换成对应年份的 json）。
 3. 把本目录下的 `src/main/java/frc/robot/` **整个覆盖**到新项目里（`Main.java` 直接覆盖，没问题）。
-   `src/test/java` 下的单测可以一起拷过去。
+   `src/test/java` 下的单测可以一起拷过去。想要现成的 Elastic 面板，把
+   `src/main/deploy/elastic-layout.json` 也按同样的路径拷过去（第 8 节）。
 4. 打开 `Constants.java`，按你的实际接线改 **CAN ID** 和 **方向**（见第 3 节）。
 5. `./gradlew build` 先确认能编译、单测能过（`./gradlew test` 单独跑单测），再 `./gradlew deploy` 部署。
 
@@ -63,6 +67,12 @@ src/main/java/frc/robot/
 才会真正停下来（Y 吐球不影响预起速）。想让预起速直接保持发射转速，把 `kPreSpinRps`
 设成和 `kShooterRps` 一样。
 
+**反卡球（Elastic 上的 Anti-Jam 开关，默认关）**：关着时就是上面的时序——第一次到速后 feed 一直送球，
+中途掉速也不停。打开后多两道保护：飞轮还没到速时 feed 先**反转**，把球退离正在加速的飞轮
+（出力 `kAntiJamFeedDuty`）；上过速之后再掉速就**停喂**，等飞轮回到速再接着送。往回发射（RB）和
+自动里的发射走的是同一个循环，开关同样生效；录制回放不受影响（它自己等速）。
+球已经卡死了想马上吐出来，还是按 **Y**。
+
 **收球让路**：收球（LT）给发射（RT）、往回发射（RB）、吐球（Y）让路——那三个按住时收球不转，
 松开之后只要 LT 还按着，收球自动恢复，不用重按；发射打到一半按下 LT 也不会打断发射。
 按过 B 之后要重新按 LT 才会收球。
@@ -92,6 +102,10 @@ kShooterRps                       // 正常发射，打靶定出来的目标转�
 kEjectRps                         // eject 飞轮转速，通常比 kShooterRps 低 10~30
 kEjectFeedDuty                    // eject 时 feed 出力
 kEjectIntakeDuty                  // eject 时 intake 出力，正常保持 0
+
+// 反卡球（Elastic 上的 Anti-Jam 开关）与面板滑条
+kAntiJamFeedDuty                  // 反卡球打开、还没到速时 feed 的反转出力（负值）；没有实车依据，上车再调
+kShooterMinRps / kShooterMaxRps   // 飞轮目标转速滑条的范围，越界的值会被夹回来
 
 // Constants.Drive（自动要用）
 kDriveGearRatio / kWheelDiameterMeters   // 距离换算，必须标定
@@ -153,7 +167,7 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 4. **单独测 feed**：确认两颗 feed 是同向送球（`kFeedFollowerOpposed` 对不对）。
 5. **单独测主 roller**：按住 RT（或先按 X 预起速），看转速能不能稳定在 `kShooterRps` 附近。
 6. **合起来打靶**：按住 RT，注意听"先上速、再送球"的节奏；如果球被压扁/卡住，
-   把 `kFeedDuty` 从 0.95 降到 0.7 试。
+   把 `kFeedDuty` 从 0.95 降到 0.7 试，或者在 Elastic 上打开 Anti-Jam（第 8 节）。
 7. **下地整机**：先低速（`kMaxOutput = 0.5`）跑一遍，再恢复。
 
 ---
@@ -323,21 +337,30 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 
 用 **Number Slider**（或 `Text Display` 的数字输入框），拖动后**下一轮循环就生效**，不用重新部署。
 
-| NT key | 内容 | 范围建议 |
-|---|---|---|
-| `/Dashboard/Shooter/Setpoint/NormalRps` | 正常发射转速 | 0 ~ 120 |
-| `/Dashboard/Shooter/Setpoint/EjectRps` | 往回发射转速 | 0 ~ 120 |
-| `/Dashboard/Shooter/Setpoint/IdleRps` | 怠速（预起速 / 打完一发后空转） | 0 ~ 120 |
-| `/Dashboard/Dumper/FeedDuty` | 发射时 feed 出力 | 0 ~ 1 |
-| `/Dashboard/Dumper/IntakeDuty` | 收球时 intake 出力 | 0 ~ 1 |
+| NT key | 内容 | 范围 | 重启后 |
+|---|---|---|---|
+| `/Dashboard/Shooter/Setpoint/NormalRps` | 正常发射的飞轮目标转速 | 0 ~ 120 | **保留** |
+| `/Dashboard/Shooter/AntiJam` | 反卡球开关（默认关） | 开 / 关 | **保留** |
+| `/Dashboard/Shooter/Setpoint/EjectRps` | 往回发射转速 | 0 ~ 120 | 回默认值 |
+| `/Dashboard/Shooter/Setpoint/IdleRps` | 怠速（预起速 / 打完一发后空转） | 0 ~ 120 | 回默认值 |
+| `/Dashboard/Dumper/FeedDuty` | 发射时 feed 出力 | 0 ~ 1 | 回默认值 |
+| `/Dashboard/Dumper/IntakeDuty` | 收球时 intake 出力 | 0 ~ 1 | 回默认值 |
 
-> 这些值存在 `Tunables.java` 里，**重启后回到 `Constants.java` 的默认值**。
-> 调满意了记得把数字抄回 `Constants`，不然下次开机就没了。
-> 面板上填进去的 NaN / 无穷大会被忽略（沿用上一个值），两个 duty 会被限制在 0 ~ 1。
+> **重启后保留**的两项是 NetworkTables 的 persistent entry，值存在 roboRIO 的
+> `/home/lvuser/networktables.json` 里，机器人程序重启后自动恢复，不用重调。其余四项存在
+> `Tunables.java` 里，**重启后回到 `Constants.java` 的默认值**，调满意了记得把数字抄回 `Constants`，
+> 不然下次开机就没了。
+>
+> 面板上填进去的 NaN / 无穷大会被忽略（沿用上一个值）；三个飞轮转速会被夹到 0 ~ 120（夹过的值
+> 写回面板，滑条跟着弹回），两个 duty 限制在 0 ~ 1。
+>
+> 两件事容易踩：持久化的值**优先于代码**，改了 `Constants.kShooterRps` 不会生效，想回到代码里的
+> 默认值就把滑条拖回去；值变化后 NetworkTables 大约 1 秒才存盘，改完立刻断电会丢这次改动。
 
 ### 建议的版面
 
-一个 `Tuning` tab，分三块：
+飞轮目标转速和反卡球这两个 widget，仓库的布局文件已经带了（下一节）。其余 key 想摆整齐，
+建议一个 `Tuning` tab，分三块：
 
 - **左**：Shooter RPS / Target / Error 三个 Number，外加 AtSpeed 指示灯
 - **中**：三个 Setpoint 滑块
@@ -345,22 +368,27 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 
 调参时盯着 `ErrorRps`：稳态应该收敛到 ±2 以内，一直在正负之间来回跳说明 kP 大了。
 
-### 布局文件（可选，但值得做一次）
+### 布局文件：飞轮目标转速 + 反卡球
 
-**不需要 JSON 也能用**——手动 Add Widget 就行。但如果你想让版面跟着代码走、
-换电脑不用重摆，就把它存成文件：
+仓库带了一份布局 `src/main/deploy/elastic-layout.json`：一个 **Dumper** 页签、两个 widget，
+跟着代码一起部署，换电脑不用重摆。
 
-1. 在 Elastic 里按上面的表摆好 widget（只做一次）
-2. `File → Save Layout`，存成 `elastic-layout.json`
-3. 放到 `src/main/deploy/elastic-layout.json`，部署代码
-4. 以后任何一台电脑：`Ctrl+D`（Load Layout From Robot）→ 选它 → `Full Reload`
+| widget | 类型 | topic | 说明 |
+|---|---|---|---|
+| Shooter Target Speed (RPS) | `Number Slider` | `/Dashboard/Shooter/Setpoint/NormalRps` | 0 ~ 120 rps，步进 5，松手才发值 |
+| Anti-Jam | `Toggle Switch` | `/Dashboard/Shooter/AntiJam` | 反卡球开关，默认关 |
 
-`Robot.java` 的 `robotInit()` 里已经加了 `WebServer.start(5800, deployDir)`，
-机器人才会对外提供这个文件；不加这一行，`Ctrl+D` 里看不到它。
+怎么用：
 
-> 我**没有**直接生成这个 json：它的 schema 跟着 Elastic 版本变，
-> 猜错一个字段整个导入就失败，反而更费时间。
-> "在 UI 里摆一次再导出"永远和你装的版本一致。
+1. 部署代码（`src/main/deploy/` 下的文件会一起传上去）。
+2. Elastic 连上机器人后按 `Ctrl+D`（Load Layout From Robot）→ 选 `elastic-layout` → `Full Reload`。
+   没连机器人也可以 `File → Open Layout` 直接打开仓库里这个文件。
+3. 其他 key 照上面的表手动 Add widget，或者往这个文件里继续加。
+
+**滑条改的是什么**：正常发射（RT）的飞轮目标转速，也就是 `kShooterRps` 那个量。松手后下一轮循环
+就生效，不用重新部署；它是持久化的，重启后保留。滑到 0 等于"这一发不发射"：飞轮停、feed 不转，
+不会往停着的飞轮里送球。滑条只能落在刻度上（5 的倍数），要别的数就用别的工具往这个 key 写，
+越界的值会被夹回 0 ~ 120。
 
 ### Widget 类型速查
 
@@ -368,21 +396,36 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 |---|---|---|
 | 显示数字（转速/误差） | `Text Display` | `topic`, `period` |
 | 大字号显示 | `Large Text Display` | `topic`, `period` |
-| 可拖动的参数 | `Number Slider` | `topic`, `min_value`, `max_value`, `divisions`, `publish_all` |
+| 可拖动的参数 | `Number Slider` | `topic`, `min_value`, `max_value`, `divisions`, `update_continuously` |
+| 开关 | `Toggle Switch` | `topic` |
 | 只读条形图 | `Number Bar` | `topic`, `min_value`, `max_value` |
 | 是否到速 | `Boolean Box` | `topic`, `true_color`, `false_color` |
 | 转速曲线 | `Graph` | `topic`, `time_displayed`, `min_value`, `max_value` |
 | 自动选择器 | `ComboBox Chooser` | `topic` = `/SmartDashboard/Auto Selector` |
 
-滑块建议设：三个飞轮转速 `0 ~ 120`、`divisions` 60；两个 duty `0 ~ 1`、`divisions` 20。
-`publish_all` 打开的话拖动过程中就会持续发值，关掉则松手才发——调参时开着更好用。
+滑块的 `update_continuously`（旧名 `publish_all`）打开的话拖动过程中持续发值，关掉则松手才发；
+仓库自带的滑条是关的，免得拖动途中飞轮追着一串中间值跑。
+
+滑块的 `divisions` 是**刻度个数**，步进 = `(max − min) / (divisions − 1)`，而且每个刻度都会画一个标签：
+飞轮转速 `0 ~ 120` 用 25（步进 5），duty `0 ~ 1` 用 21（步进 0.05）。
+别给飞轮转速填 60——那样步进是 2.03，默认的 65 对不上刻度。
+
+**手改布局 json 的话**（按 Elastic 2026.1.1 的源码核对过，`ElasticLayoutTest` 每次构建都会验）：
+
+- 控件的 `x` / `y` / `width` / `height`、滑条的 `min_value` / `max_value` 必须写成**浮点数**（`128.0`）。
+  写成整数（`128`）Elastic 会当成没有：位置回退成 0、尺寸回退成一格，控件全叠在左上角。
+- `divisions` 相反，要写成整数。
+- 每个 widget 的 `topic` 必须是机器人真的会发布的 key，写错了面板上不会有数据。
 
 ---
 
 ## 9. 已知取舍 / 下一步可以做的
 
 - **没有限位开关**：靠电流限制保护，如果机构有硬限位，建议加 `DigitalInput`。
-- **卡球自动反转**：现在靠人按 Y。进阶可以用 `getStatorCurrent()` 判断堵转，自动反转 200ms。
+- **反卡球是被动的**：Elastic 上的 Anti-Jam 只按时序避让（到速前 feed 反转、上过速后掉速停喂），
+  要人去开；球已经卡死了还是按 Y。进阶可以用 `getStatorCurrent()` 判断堵转，自动反转 200ms。
+- **反卡球的反转出力没上车调过**：`kAntiJamFeedDuty = -0.25` 是照 `kFeedAssistDuty` 的量级取的。
+  退不动球（等于没开）或者退得太猛把球退出仓，都要实车调。
 - **没有里程计/陀螺仪**：自动走的是"相对距离"，几米内够用；距离长了会累积偏差。
   要做直线纠偏和全向定位，加 Pigeon 2 + `DifferentialDriveOdometry`。
 - **没有 SysId 辨识**：kS/kV 是手估的，有机器人后跑一次 SysId 会准很多。

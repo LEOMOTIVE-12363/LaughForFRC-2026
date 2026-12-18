@@ -26,6 +26,7 @@ import frc.robot.Tunables;
  *   <li>收球：intake 转，feed 低速辅助把球吞进去
  *   <li>发射：主 roller 先闭环加速到目标转速，<b>到速之后</b>才让 feed 送球
  *   <li>往回发射：同一个出口，换成 {@code kEjectRps} 的低转速，同样等到速才送球
+ *   <li>反卡球：Elastic 上的开关，打开后到速前 feed 反转、掉速时停喂（见 {@link FeedGate}）
  *   <li>反转：卡球时一键全部反转
  * </ul>
  *
@@ -61,12 +62,12 @@ public class DumperSubsystem extends SubsystemBase {
   private double m_targetRps = 0.0;
 
   /**
-   * 发射"已上速"锁存。
+   * 发射"已上速"锁存 + 反卡球，见 {@link FeedGate}。
    *
    * <p>球撞上发射轮会瞬间掉速，如果按"实时到速"来判断，feed 会一顿一顿地送球，
-   * 所以一旦上过速就保持送球，直到松开按键。
+   * 所以一旦上过速就保持送球，直到松开按键（反卡球关着时）。
    */
-  private boolean m_feedLatched = false;
+  private final FeedGate m_feedGate = new FeedGate();
 
   /** 最近一次下发的机构输出，录制自动路径时需要读取。 */
   private double m_lastIntakeDuty = 0.0;
@@ -213,21 +214,27 @@ public class DumperSubsystem extends SubsystemBase {
   /**
    * 正常发射和往回发射共用的"上速 -> 锁存 -> 送球"循环。
    *
-   * <p>两者的区别只有目标转速和 feed 出力，控制逻辑完全一致。
+   * <p>两者的区别只有目标转速和 feed 出力，控制逻辑完全一致；反卡球开关对两者同样生效。
    *
-   * <p><b>锁存是单向的，这是有意的</b>：只在"第一次到速"时把 {@code m_feedLatched} 置 true，
+   * <p><b>反卡球关着时锁存是单向的，这是有意的</b>：只在"第一次到速"时置位，
    * 之后无论球撞上来把转速压掉多少，feed 都持续送球、绝不因为掉速而中断。
    * 掉速后的出球一致性靠调 feed 出力解决，而不是靠"掉速就停喂"——后者会让球一顿一顿地出去。
-   * 不要把这行改成实时判断。
+   * 这段逻辑在 {@link FeedGate} 里，不要把它改成实时判断。
+   *
+   * <p>反卡球打开时（Elastic 上的 Anti-Jam）：还没到速 feed 先反转，把球退离正在加速的飞轮；
+   * 上过速之后再掉速就停喂，等飞轮回到速再接着送。
    */
   private void runShotCycle(double targetRps, double feedDuty) {
     m_targetRps = targetRps;
     m_shooter.setControl(m_shooterVelocity.withVelocity(targetRps));
 
-    if (!m_feedLatched && isShooterAtSpeed()) {
-      m_feedLatched = true;
-    }
-    setFeed(m_feedLatched ? feedDuty : 0.0);
+    setFeed(
+        m_feedGate.update(
+            targetRps,
+            isShooterAtSpeed(),
+            Tunables.antiJam,
+            feedDuty,
+            Constants.Dumper.kAntiJamFeedDuty));
   }
 
   public double getShooterRps() {
@@ -285,7 +292,7 @@ public class DumperSubsystem extends SubsystemBase {
     m_preSpin = on;
     if (on) {
       beginSpinUp();
-    } else if (!m_feedLatched) {
+    } else if (!m_feedGate.isLatched()) {
       // 正在喂球时不要把飞轮掐掉，等松手后的 finallyDo 再处理
       stopShooterOnly();
     }
@@ -306,11 +313,11 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   private void beginEject() {
-    m_feedLatched = false; // 每次重新按都要重新等上速，不能沿用上一发的锁存
+    m_feedGate.reset(); // 每次重新按都要重新等上速，不能沿用上一发的锁存
   }
 
   private void endEject() {
-    m_feedLatched = false;
+    m_feedGate.reset();
     setFeed(0.0);
     setIntake(0.0);
     if (m_preSpin) {
@@ -325,7 +332,7 @@ public class DumperSubsystem extends SubsystemBase {
   // ------------------------------------------------------------------
 
   public void stopAll() {
-    m_feedLatched = false;
+    m_feedGate.reset();
     m_preSpin = false;
     m_targetRps = 0.0;
     setIntake(0.0);
@@ -353,7 +360,7 @@ public class DumperSubsystem extends SubsystemBase {
     return Commands.run(this::runShootCycle, this)
         .finallyDo(
             () -> {
-              m_feedLatched = false;
+              m_feedGate.reset();
               setFeed(0.0);
               if (m_preSpin) {
                 beginSpinUp();
