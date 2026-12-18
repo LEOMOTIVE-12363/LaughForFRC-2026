@@ -16,7 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Elastic 布局文件（{@code src/main/deploy/elastic-layout.json}）的结构校验。
+ * Elastic 布局文件（{@code src/main/deploy/elastic-layout-1219.json}）的结构校验。
  *
  * <p>Elastic 2026.1.1 读布局时类型卡得很死：控件的 {@code x / y / width / height} 和滑条的
  * {@code min_value / max_value} 必须是 JSON <b>浮点数</b>，写成整数会被当成没有——位置回退成 0、
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 class ElasticLayoutTest {
 
   /** Gradle 跑测试时的工作目录就是工程根。 */
-  private static final Path kLayoutPath = Path.of("src/main/deploy/elastic-layout.json");
+  private static final Path kLayoutPath = Path.of("src/main/deploy/elastic-layout-1219.json");
 
   private static final int kGridSize = 128;
 
@@ -48,6 +48,10 @@ class ElasticLayoutTest {
           "/Dashboard/Shooter/Setpoint/EjectRps",
           "/Dashboard/Shooter/Setpoint/IdleRps",
           "/Dashboard/Shooter/AntiJam",
+          "/Dashboard/Auto/Setpoint/ShooterRps",
+          "/Dashboard/Auto/Setpoint/DriveDistanceMeters",
+          "/Dashboard/Auto/AStop",
+          "/Dashboard/EStop",
           "/Dashboard/Dumper/FeedDuty",
           "/Dashboard/Dumper/IntakeDuty",
           // 只读
@@ -71,7 +75,8 @@ class ElasticLayoutTest {
           "/Recorder/ElapsedSeconds",
           "/Recorder/Frames",
           "/Recorder/Slot",
-          "/SmartDashboard/Auto Selector");
+          "/SmartDashboard/Auto Selector",
+          "/SmartDashboard/Auto Drive Direction");
 
   private JsonNode m_root;
 
@@ -126,6 +131,16 @@ class ElasticLayoutTest {
   }
 
   @Test
+  void widgetsFitWithinTheSixVisibleGridColumns() {
+    for (Widget widget : widgets()) {
+      Rect rect = readRect(widget.container(), describe(widget));
+      assertTrue(
+          rect.x() >= 0.0 && rect.x() + rect.width() <= 6 * kGridSize,
+          describe(widget) + "：控件右侧超出截图可见的 6 格宽度");
+    }
+  }
+
+  @Test
   void everyWidgetPointsAtATopicTheRobotPublishes() {
     for (Widget widget : widgets()) {
       String topic = widget.container().path("properties").path("topic").asText();
@@ -136,13 +151,7 @@ class ElasticLayoutTest {
 
   @Test
   void flywheelTargetSpeedAndAntiJamAreOnTheLayout() {
-    assertTrue(
-        widgets().stream()
-            .anyMatch(
-                w ->
-                    "Number Slider".equals(w.type())
-                        && w.topic().equals("/Dashboard/Shooter/Setpoint/NormalRps")),
-        "布局里要有飞轮目标转速滑条");
+    assertHasNumericInput("/Dashboard/Shooter/Setpoint/NormalRps");
     assertTrue(
         widgets().stream()
             .anyMatch(
@@ -153,37 +162,82 @@ class ElasticLayoutTest {
   }
 
   @Test
-  void sliderBoundsAreFloatingPointAndItsTicksLandOnWholeRps() {
-    for (Widget widget : widgets()) {
-      if (!"Number Slider".equals(widget.type())) {
-        continue;
-      }
-      String where = describe(widget);
-      JsonNode properties = widget.container().path("properties");
-      assertEquals(
-          "double", properties.path("data_type").asText(), where + "：滑条读的应是 double");
+  void allControlsShareOneMainTab() {
+    assertEquals(1, m_root.path("tabs").size());
+    assertEquals("Main", m_root.path("tabs").get(0).path("name").asText());
+  }
 
-      double min = readFloatingPoint(properties, "min_value", where);
-      double max = readFloatingPoint(properties, "max_value", where);
-      assertTrue(min < max, where + "：min_value 应小于 max_value");
+  @Test
+  void automaticControlsAreOnTheLayout() {
+    assertHasWidget("Toggle Button", "/Dashboard/Auto/AStop");
+    assertHasWidget("Toggle Button", "/Dashboard/EStop");
+    assertHasWidget("ComboBox Chooser", "/SmartDashboard/Auto Selector");
+    assertHasWidget("ComboBox Chooser", "/SmartDashboard/Auto Drive Direction");
+    assertHasWidget("Number Slider", "/Dashboard/Auto/Setpoint/DriveDistanceMeters");
+    assertHasNumericInput("/Dashboard/Auto/Setpoint/ShooterRps");
+  }
 
-      JsonNode divisionsNode = properties.path("divisions");
-      assertTrue(divisionsNode.isIntegralNumber(), where + "：divisions 要写成整数");
-      int divisions = divisionsNode.asInt();
-      assertTrue(divisions >= 2, where + "：divisions 至少 2 个刻度");
+  @Test
+  void autoDriveDistanceSliderUsesTheCalculatedLimit() {
+    Widget distance =
+        widgets().stream()
+            .filter(w -> w.topic().equals("/Dashboard/Auto/Setpoint/DriveDistanceMeters"))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("布局里要有自动行驶距离滑条"));
+    JsonNode properties = distance.container().path("properties");
+    assertEquals(0.0, properties.path("min_value").asDouble());
+    assertEquals(1.8, properties.path("max_value").asDouble());
+    assertEquals(19, properties.path("divisions").asInt());
+  }
 
-      // Elastic 的步进 = (max - min) / (divisions - 1)，而且每个刻度都画一个标签。
-      // 步进取整数，默认目标转速才正好落在刻度上
-      double step = (max - min) / (divisions - 1);
-      assertEquals(0.0, step % 1.0, where + "：步进应是整数 rps，实际 " + step);
-      assertEquals(
-          0.0, (Constants.Dumper.kShooterRps - min) % step, where + "：默认转速应落在刻度上");
-    }
+  @Test
+  void distanceSliderUsesFloatingPointBoundsAndIncludesItsDefault() {
+    Widget widget =
+        widgets().stream()
+            .filter(w -> w.topic().equals("/Dashboard/Auto/Setpoint/DriveDistanceMeters"))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("布局里要有自动距离滑条"));
+    String where = describe(widget);
+    JsonNode properties = widget.container().path("properties");
+    assertEquals("double", properties.path("data_type").asText());
+
+    double min = readFloatingPoint(properties, "min_value", where);
+    double max = readFloatingPoint(properties, "max_value", where);
+    assertTrue(min < max, where + "：min_value 应小于 max_value");
+
+    JsonNode divisionsNode = properties.path("divisions");
+    assertTrue(divisionsNode.isIntegralNumber(), where + "：divisions 要写成整数");
+    int divisions = divisionsNode.asInt();
+    assertTrue(divisions >= 2, where + "：divisions 至少 2 个刻度");
+
+    double step = (max - min) / (divisions - 1);
+    assertEquals(0.1, step, 1e-9, where + "：距离步进应是 0.1 m");
+    double defaultTick = (Constants.Drive.kAutoDriveDefaultDistanceMeters - min) / step;
+    assertEquals(
+        Math.rint(defaultTick), defaultTick, 1e-9, where + "：默认距离应正好落在一个刻度上");
   }
 
   // ------------------------------------------------------------------
   // 工具
   // ------------------------------------------------------------------
+
+  private void assertHasWidget(String type, String topic) {
+    assertTrue(
+        widgets().stream().anyMatch(w -> type.equals(w.type()) && topic.equals(w.topic())),
+        "布局里要有 " + type + "：" + topic);
+  }
+
+  private void assertHasNumericInput(String topic) {
+    Widget widget =
+        widgets().stream()
+            .filter(w -> topic.equals(w.topic()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("布局里要有数字输入框：" + topic));
+    assertEquals("Text Display", widget.type(), topic + "：数字输入框类型应是 Text Display");
+    JsonNode properties = widget.container().path("properties");
+    assertEquals("double", properties.path("data_type").asText());
+    assertTrue(properties.path("show_submit_button").asBoolean(), topic + "：要显示提交按钮");
+  }
 
   private record Widget(String tab, JsonNode container, String type, String topic) {}
 

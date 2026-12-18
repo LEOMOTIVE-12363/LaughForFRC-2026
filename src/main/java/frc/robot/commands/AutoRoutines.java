@@ -2,10 +2,13 @@ package frc.robot.commands;
 
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
+import frc.robot.Tunables;
 import frc.robot.auto.PlayRecordingCommand;
 import frc.robot.subsystems.DriveSubsystem;
 import frc.robot.subsystems.DumperSubsystem;
+import java.util.Set;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 /**
  * 自动阶段的"雏形"：几个可以直接跑、也可以拿来改的成套动作。
@@ -14,7 +17,7 @@ import java.util.function.IntSupplier;
  *
  * <ul>
  *   <li>每个自动都是一个 {@link Command}，可以单独跑、也可以嵌套组合
- *   <li>所有"走多远、转多少度、发多久"都写在方法里，方便一场场地改
+ *   <li>标定路线写在方法里；比赛用的距离、方向和自动发射转速在 Elastic 调整
  *   <li>先不用 PathPlanner：距离+角度的组合已经能覆盖大部分"起点固定"的自动
  * </ul>
  *
@@ -22,6 +25,22 @@ import java.util.function.IntSupplier;
  * 再跑 {@link #shootOnly()} 确认发射时序，最后拼 {@link #driveAndShoot()}。
  */
 public class AutoRoutines {
+
+  /** 自动直线行驶方向；Elastic 选择项与这里的符号一一对应。 */
+  public enum DriveDirection {
+    FORWARD(1.0),
+    BACKWARD(-1.0);
+
+    private final double m_sign;
+
+    DriveDirection(double sign) {
+      m_sign = sign;
+    }
+
+    double signedDistance(double distanceMeters) {
+      return m_sign * distanceMeters;
+    }
+  }
 
   /**
    * 自动里"发射这一发"的时间窗（秒）：飞轮上速 + 喂球 + 出球的总上限。
@@ -34,10 +53,28 @@ public class AutoRoutines {
 
   private final DriveSubsystem m_drive;
   private final DumperSubsystem m_dumper;
+  private final Supplier<DriveDirection> m_driveDirection;
 
-  public AutoRoutines(DriveSubsystem drive, DumperSubsystem dumper) {
+  public AutoRoutines(
+      DriveSubsystem drive, DumperSubsystem dumper, Supplier<DriveDirection> driveDirection) {
     m_drive = drive;
     m_dumper = dumper;
+    m_driveDirection = driveDirection;
+  }
+
+  /** 到实际执行这一步时才读面板，使用最新的距离和方向。 */
+  private Command driveSelectedDistance() {
+    return Commands.defer(
+            () -> {
+              DriveDirection direction = m_driveDirection.get();
+              if (direction == null) {
+                direction = DriveDirection.BACKWARD;
+              }
+              return m_drive.driveDistance(
+                  direction.signedDistance(Tunables.autoDriveDistanceMeters));
+            },
+            Set.of(m_drive))
+        .withName("Drive/SelectedDistance");
   }
 
   // ------------------------------------------------------------------
@@ -71,29 +108,29 @@ public class AutoRoutines {
    */
   public Command shootOnly() {
     return Commands.sequence(
-            m_dumper.shootCommand().withTimeout(kShotWindowSec),
+            m_dumper.autoShootCommand().withTimeout(kShotWindowSec),
             Commands.runOnce(m_dumper::stopAll))
         .withName("Auto/ShootOnly");
   }
 
   /**
-   * 边走边起转 -> 到位 -> 发射。
+   * 按 Elastic 选择的方向和距离行驶 -> 到位 -> 以自动专用转速发射。
    *
-   * <p>出发前就把预起速打开，飞轮在路上先转到怠速，到位后从怠速继续往发射转速拉，
+   * <p>出发前就把预起速打开，飞轮在路上先转到怠速，到位后从怠速继续往自动发射转速拉，
    * 比从零开始快。预起速是怠速而不是发射转速，所以到位后仍然要等一次到速；
    * 发射的时间窗和 {@link #shootOnly()} 共用 {@code kShotWindowSec}。
    */
   public Command driveAndShoot() {
     return Commands.sequence(
             Commands.runOnce(() -> m_dumper.setPreSpin(true)),
-            m_drive.driveDistance(1.8),
-            m_dumper.shootCommand().withTimeout(kShotWindowSec),
+            driveSelectedDistance(),
+            m_dumper.autoShootCommand().withTimeout(kShotWindowSec),
             Commands.runOnce(() -> m_dumper.setPreSpin(false)))
         .withName("Auto/DriveAndShoot");
   }
 
   /**
-   * 边开边吸：用来验证"能不能在移动中收球"。
+   * 按 Elastic 选择的方向和距离边开边吸。
    *
    * <p>这里必须用 {@code raceWith} 而不是 {@code alongWith}：
    * {@code intakeCommand()} 是 startEnd 命令，<b>永远不会自己结束</b>，
@@ -101,8 +138,7 @@ public class AutoRoutines {
    * {@code raceWith} 是"谁先结束就整体结束"，正好是这里要的。
    */
   public Command driveAndIntake() {
-    return m_drive
-        .driveDistance(1.5)
+    return driveSelectedDistance()
         .raceWith(m_dumper.intakeCommand())
         .withName("Auto/DriveAndIntake");
   }

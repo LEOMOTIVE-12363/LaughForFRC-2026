@@ -32,6 +32,15 @@ class DebugDashboardTest {
   }
 
   @Test
+  void autoDriveDistanceIsClampedToTheCalculatedRange() {
+    assertEquals(1.2, DebugDashboard.autoDriveDistanceOrDefault(1.2, 1.8));
+    assertEquals(1.8, DebugDashboard.autoDriveDistanceOrDefault(2.5, 1.8));
+    assertEquals(0.0, DebugDashboard.autoDriveDistanceOrDefault(-0.2, 1.8));
+    assertEquals(1.8, DebugDashboard.autoDriveDistanceOrDefault(Double.NaN, 1.8));
+    assertEquals(1.8, DebugDashboard.autoDriveDistanceOrDefault(Double.NaN, 2.5));
+  }
+
+  @Test
   void dutyIsClampedToZeroToOne() {
     assertEquals(1.0, DebugDashboard.dutyOrDefault(1.5, 0.95));
     assertEquals(0.0, DebugDashboard.dutyOrDefault(-0.3, 0.95), "出力不该被填成反向");

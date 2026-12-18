@@ -1,0 +1,124 @@
+{
+  "version": 1.0,
+  "grid_size": 128,
+  "tabs": [
+    {
+      "name": "Main",
+      "grid_layout": {
+        "layouts": [],
+        "containers": [
+          {
+            "title": "E-Stop",
+            "x": 0.0,
+            "y": 0.0,
+            "width": 256.0,
+            "height": 128.0,
+            "type": "Toggle Button",
+            "properties": {
+              "topic": "/Dashboard/EStop",
+              "period": 0.05,
+              "data_type": "boolean"
+            }
+          },
+          {
+            "title": "A-Stop (Auto)",
+            "x": 256.0,
+            "y": 0.0,
+            "width": 256.0,
+            "height": 128.0,
+            "type": "Toggle Button",
+            "properties": {
+              "topic": "/Dashboard/Auto/AStop",
+              "period": 0.05,
+              "data_type": "boolean"
+            }
+          },
+          {
+            "title": "Anti-Jam",
+            "x": 512.0,
+            "y": 0.0,
+            "width": 256.0,
+            "height": 128.0,
+            "type": "Toggle Switch",
+            "properties": {
+              "topic": "/Dashboard/Shooter/AntiJam",
+              "period": 0.1,
+              "data_type": "boolean"
+            }
+          },
+          {
+            "title": "Auto Selector",
+            "x": 0.0,
+            "y": 128.0,
+            "width": 512.0,
+            "height": 128.0,
+            "type": "ComboBox Chooser",
+            "properties": {
+              "topic": "/SmartDashboard/Auto Selector",
+              "period": 0.1,
+              "sort_options": false
+            }
+          },
+          {
+            "title": "Auto Drive Direction",
+            "x": 512.0,
+            "y": 128.0,
+            "width": 256.0,
+            "height": 128.0,
+            "type": "ComboBox Chooser",
+            "properties": {
+              "topic": "/SmartDashboard/Auto Drive Direction",
+              "period": 0.1,
+              "sort_options": false
+            }
+          },
+          {
+            "title": "Auto Drive Distance (m)",
+            "x": 0.0,
+            "y": 256.0,
+            "width": 768.0,
+            "height": 128.0,
+            "type": "Number Slider",
+            "properties": {
+              "topic": "/Dashboard/Auto/Setpoint/DriveDistanceMeters",
+              "period": 0.1,
+              "data_type": "double",
+              "min_value": 0.0,
+              "max_value": 1.8,
+              "divisions": 19,
+              "update_continuously": false
+            }
+          },
+          {
+            "title": "Auto Shooter Target Speed (RPS)",
+            "x": 0.0,
+            "y": 384.0,
+            "width": 384.0,
+            "height": 128.0,
+            "type": "Text Display",
+            "properties": {
+              "topic": "/Dashboard/Auto/Setpoint/ShooterRps",
+              "period": 0.1,
+              "data_type": "double",
+              "show_submit_button": true
+            }
+          },
+          {
+            "title": "Shooter Target Speed (RPS)",
+            "x": 384.0,
+            "y": 384.0,
+            "width": 384.0,
+            "height": 128.0,
+            "type": "Text Display",
+            "properties": {
+              "topic": "/Dashboard/Shooter/Setpoint/NormalRps",
+              "period": 0.1,
+              "data_type": "double",
+              "show_submit_button": true
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -90,6 +90,18 @@ public final class Constants {
      * 正常情况下走不到这个时间；实车上如果够不着设定点的动作太多，再按实际调整。
      */
     public static final double kAutoMoveTimeoutSec = 8.0;
+
+    /** 自动行驶的默认距离（米），沿用原 Drive + Shoot 的距离。 */
+    public static final double kAutoDriveDefaultDistanceMeters = 1.8;
+
+    /**
+     * 贴着 Hub 背面、沿无 Tower 路线直线倒退的几何上限（米）。
+     *
+     * <p>Hub 背面距 Alliance Wall = 158.6 - 47/2 = 135.1 in。按 110 in 最大 ROBOT
+     * PERIMETER 和两侧各 4 in 的保险杠外伸，最大车长按 63 in 计；车轮位移上界为
+     * (135.1 - 63) * 0.0254 = 1.83134 m，面板向下取 1.8 m。
+     */
+    public static final double kAutoDriveMaxDistanceMeters = 1.8;
   }
 
   /**
@@ -157,6 +169,9 @@ public final class Constants {
      */
     public static final double kShooterRps = 65.0;
 
+    /** 固定发射自动的独立目标转速（rps），与手动发射设置分开。 */
+    public static final double kAutoShooterRps = 65.0;
+
     /**
      * 怠速：预起速、以及打完一发之后的空转转速（rps）。
      *
@@ -170,7 +185,7 @@ public final class Constants {
 
     // ---- Elastic 面板：飞轮目标转速与反卡球 ----
     /**
-     * 飞轮目标转速的上下限（rps）：面板滑条的范围，也是从面板抄回来时的夹取范围。
+     * 飞轮目标转速的上下限（rps）：从面板抄回来时的夹取范围。
      *
      * <p>滑出界或从别处填进来的越界值会被夹回这个范围。上限 120 低于 Kraken X44 的空载转速
      * （约 129 rps），给电池压降留一点余量。

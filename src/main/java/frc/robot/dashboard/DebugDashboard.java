@@ -28,9 +28,9 @@ import frc.robot.subsystems.DumperSubsystem;
  * <p>可改参数每 20ms 从 NetworkTables 抄回 {@link Tunables}，所以面板上拖动滑块，
  * 机器人下一轮循环就会用新值。
  *
- * <p>其中两项重启后保留：飞轮目标转速（{@code Shooter/Setpoint/NormalRps}）和反卡球开关
- * （{@code Shooter/AntiJam}）。它们是 NetworkTables 的 persistent entry，机器人程序重启后
- * 上次存的值会还回来，面板上不用重调。其余可改参数重启后回到 {@code Constants} 里的默认值。
+ * <p>手动飞轮目标转速、反卡球、自动飞轮目标转速和自动距离重启后保留。它们是
+ * NetworkTables 的 persistent entry，机器人程序重启后上次存的值会还回来，面板上不用重调。
+ * 其余可改参数重启后回到 {@code Constants} 里的默认值。
  */
 public class DebugDashboard extends SubsystemBase {
 
@@ -53,7 +53,7 @@ public class DebugDashboard extends SubsystemBase {
   private final BooleanPublisher m_recording = boolPub("Auto/Recording");
   private final DoublePublisher m_autoSlot = doublePub("Auto/Slot");
 
-  // ---- 可改：三个飞轮设定（目标转速持久化，重启后保留）----
+  // ---- 可改：三个手动飞轮设定（正常目标转速持久化，重启后保留）----
   private final DoubleEntry m_normalRps =
       persistentDoubleEntry("Shooter/Setpoint/NormalRps", Tunables.shooterRps);
   private final DoubleEntry m_ejectRps =
@@ -64,6 +64,17 @@ public class DebugDashboard extends SubsystemBase {
   // ---- 可改：反卡球开关（持久化）----
   private final BooleanEntry m_antiJam =
       persistentBooleanEntry("Shooter/AntiJam", Tunables.antiJam);
+
+  // ---- 可改：固定自动的独立设置 ----
+  private final AutoEntries m_auto =
+      publishAutoEntries(
+          NetworkTableInstance.getDefault(),
+          Tunables.autoShooterRps,
+          Tunables.autoDriveDistanceMeters);
+
+  // ---- 软件停止：不持久化，A-Stop 只停自动，E-Stop 停所有输出 ----
+  private final BooleanEntry m_aStop = booleanEntry("Auto/AStop", false);
+  private final BooleanEntry m_eStop = booleanEntry("EStop", false);
 
   // ---- 可改：机构出力 ----
   private final DoubleEntry m_feedDuty = doubleEntry("Dumper/FeedDuty", Tunables.feedDuty);
@@ -85,6 +96,10 @@ public class DebugDashboard extends SubsystemBase {
 
   private static DoubleEntry doubleEntry(String name, double defaultValue) {
     return NetworkTableInstance.getDefault().getDoubleTopic(PREFIX + name).getEntry(defaultValue);
+  }
+
+  private static BooleanEntry booleanEntry(String name, boolean defaultValue) {
+    return NetworkTableInstance.getDefault().getBooleanTopic(PREFIX + name).getEntry(defaultValue);
   }
 
   private static DoubleEntry persistentDoubleEntry(String name, double defaultValue) {
@@ -121,6 +136,15 @@ public class DebugDashboard extends SubsystemBase {
     return entry;
   }
 
+  record AutoEntries(DoubleEntry shooterRps, DoubleEntry driveDistanceMeters) {}
+
+  static AutoEntries publishAutoEntries(
+      NetworkTableInstance inst, double defaultShooterRps, double defaultDistanceMeters) {
+    return new AutoEntries(
+        persistentDoubleEntry(inst, "Auto/Setpoint/ShooterRps", defaultShooterRps),
+        persistentDoubleEntry(inst, "Auto/Setpoint/DriveDistanceMeters", defaultDistanceMeters));
+  }
+
   /** 面板抄回来的值非法（NaN / 无穷大）就保留代码里的上一个值。 */
   static double finiteOrDefault(double value, double fallback) {
     return Double.isFinite(value) ? value : fallback;
@@ -134,13 +158,19 @@ public class DebugDashboard extends SubsystemBase {
         Constants.Dumper.kShooterMaxRps);
   }
 
+  /** 自动距离限制到按场地几何算出的范围，负数由方向选择器表达。 */
+  static double autoDriveDistanceOrDefault(double value, double fallback) {
+    return MathUtil.clamp(
+        finiteOrDefault(value, fallback), 0.0, Constants.Drive.kAutoDriveMaxDistanceMeters);
+  }
+
   /** 出力类再限制到 0~1，防止手滑填出反向或超限的输出。 */
   static double dutyOrDefault(double value, double fallback) {
     return MathUtil.clamp(finiteOrDefault(value, fallback), 0.0, 1.0);
   }
 
   /**
-   * 读回一个飞轮设定值；值被动过手脚（非法或越界）就把夹回来的值写回面板，滑条跟着弹回。
+   * 读回一个飞轮设定值；值被动过手脚（非法或越界）就把夹回来的值写回面板。
    *
    * @param entry 面板上的那个参数
    * @param previous 代码里的上一个值，面板上的值非法时用它
@@ -152,6 +182,23 @@ public class DebugDashboard extends SubsystemBase {
       entry.set(sanitized);
     }
     return sanitized;
+  }
+
+  static double copyAutoDriveDistance(DoubleEntry entry, double previous) {
+    double requested = entry.get(previous);
+    double sanitized = autoDriveDistanceOrDefault(requested, previous);
+    if (sanitized != requested) {
+      entry.set(sanitized);
+    }
+    return sanitized;
+  }
+
+  public boolean isAStopRequested() {
+    return m_aStop.get(false);
+  }
+
+  public boolean isEStopRequested() {
+    return m_eStop.get(false);
   }
 
   @Override
@@ -172,11 +219,14 @@ public class DebugDashboard extends SubsystemBase {
     m_autoSlot.set(m_recorder.getSlot());
 
     // ---- 可改参数：从面板抄回代码 ----
-    // 面板上手滑填错（NaN、无穷大）不进电机，沿用上一个合法值；飞轮转速再夹到上下限之间，
-    // 出力类再限制到 0~1。被夹过的值写回面板，所以滑条不会停在出界的位置上
+    // 面板上手滑填错（NaN、无穷大）不进电机，沿用上一个合法值；飞轮转速和自动距离分别
+    // 夹到各自范围，出力类再限制到 0~1。被夹过的值写回面板，控件不会停在出界的位置上
     Tunables.shooterRps = copyRps(m_normalRps, Tunables.shooterRps);
     Tunables.ejectRps = copyRps(m_ejectRps, Tunables.ejectRps);
     Tunables.preSpinRps = copyRps(m_idleRps, Tunables.preSpinRps);
+    Tunables.autoShooterRps = copyRps(m_auto.shooterRps(), Tunables.autoShooterRps);
+    Tunables.autoDriveDistanceMeters =
+        copyAutoDriveDistance(m_auto.driveDistanceMeters(), Tunables.autoDriveDistanceMeters);
     Tunables.feedDuty = dutyOrDefault(m_feedDuty.get(Tunables.feedDuty), Tunables.feedDuty);
     Tunables.intakeDuty = dutyOrDefault(m_intakeDuty.get(Tunables.intakeDuty), Tunables.intakeDuty);
     Tunables.antiJam = m_antiJam.get(Tunables.antiJam);
