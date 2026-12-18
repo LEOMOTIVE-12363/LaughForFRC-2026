@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * 面板上那两项持久化设置（飞轮目标转速、反卡球）真的能跨"机器人程序重启"保留。
+ * 面板上的持久化设置（手动 / 自动转速、反卡球、自动距离）真的能跨"机器人程序重启"保留。
  *
  * <p>桌面上没有 roboRIO，就在同一个进程里起真的 NetworkTables 服务器来扮演机器人那一侧：
  * 它的存盘文件相当于 roboRIO 上的 networktables.json；再起一个客户端扮演 Elastic 面板。
@@ -172,6 +172,39 @@ class DebugDashboardPersistenceTest {
     robot = startRobot(persistFile, ports);
     target = DebugDashboard.persistentDoubleEntry(robot, kNormalRps, kDefaultRps);
     awaitValue(target, 120.0, "重启后应该是夹回来的值");
+  }
+
+  @Test
+  void autoSettingsSurviveARobotProgramRestart() throws IOException {
+    Path persistFile = m_tempDir.resolve("networktables.json");
+    Ports ports = freePorts();
+
+    NetworkTableInstance robot = startRobot(persistFile, ports);
+    var auto = DebugDashboard.publishAutoEntries(robot, 65.0, 1.8);
+    NetworkTableInstance dashboard = startDashboard(ports);
+    await(dashboard::isConnected, "面板应该连上机器人");
+
+    assertEquals("/Dashboard/Auto/Setpoint/ShooterRps", auto.shooterRps().getTopic().getName());
+    assertEquals(
+        "/Dashboard/Auto/Setpoint/DriveDistanceMeters",
+        auto.driveDistanceMeters().getTopic().getName());
+    assertTrue(auto.shooterRps().getTopic().isPersistent());
+    assertTrue(auto.driveDistanceMeters().getTopic().isPersistent());
+
+    dashboard.getDoubleTopic("/Dashboard/Auto/Setpoint/ShooterRps").publish().set(80.0);
+    dashboard.getDoubleTopic("/Dashboard/Auto/Setpoint/DriveDistanceMeters").publish().set(1.2);
+    awaitValue(auto.shooterRps(), 80.0, "机器人应该读到自动转速");
+    awaitValue(auto.driveDistanceMeters(), 1.2, "机器人应该读到自动距离");
+    awaitSaved(persistFile, "\"value\": 80.0", "自动转速应该存盘");
+    awaitSaved(persistFile, "\"value\": 1.2", "自动距离应该存盘");
+
+    dispose(dashboard);
+    dispose(robot);
+    robot = startRobot(persistFile, ports);
+    auto = DebugDashboard.publishAutoEntries(robot, 65.0, 1.8);
+
+    awaitValue(auto.shooterRps(), 80.0, "重启后保留自动转速");
+    awaitValue(auto.driveDistanceMeters(), 1.2, "重启后保留自动距离");
   }
 
   /** 机器人那一侧监听的端口：NT3 和 NT4 各一个，面板只连 NT4 那个。 */

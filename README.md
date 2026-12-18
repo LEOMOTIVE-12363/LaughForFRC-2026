@@ -8,7 +8,7 @@ src/main/java/frc/robot/
 ├── Robot.java                   生命周期，每 20ms 跑 CommandScheduler
 ├── RobotContainer.java          ★ 装配子系统 + 绑定按键 + 自动选择器
 ├── Constants.java               ★ 所有 CAN ID / 方向 / 速度 / PID 集中在这
-├── Tunables.java                Elastic 面板可实时改的参数（两项持久化，其余重启回默认值）
+├── Tunables.java                Elastic 面板可实时改的参数（四项持久化，其余重启回默认值）
 ├── auto/
 │   ├── RecordedPath.java        录制数据 + 存读 CSV + 插值
 │   ├── PathRecorder.java        按一下开始录、再按一下存盘
@@ -24,7 +24,8 @@ src/main/java/frc/robot/
     └── FeedGate.java            一发球的送球决策：到速锁存 + 反卡球（有单测）
 ```
 
-`src/main/deploy/elastic-layout.json` 是仓库自带的 Elastic 布局：飞轮目标转速滑条 + 反卡球开关（第 8 节）。
+`src/main/deploy/elastic-layout-1219.json` 是仓库自带的 Elastic 单页布局：`Main` 页签包含软件
+E-Stop / A-Stop、反卡球、自动程序、方向、距离和手动 / 自动转速（第 8 节）。
 
 ---
 
@@ -36,7 +37,7 @@ src/main/java/frc/robot/
    （2027 换成对应年份的 json）。
 3. 把本目录下的 `src/main/java/frc/robot/` **整个覆盖**到新项目里（`Main.java` 直接覆盖，没问题）。
    `src/test/java` 下的单测可以一起拷过去。想要现成的 Elastic 面板，把
-   `src/main/deploy/elastic-layout.json` 也按同样的路径拷过去（第 8 节）。
+   `src/main/deploy/elastic-layout-1219.json` 也按同样的路径拷过去（第 8 节）。
 4. 打开 `Constants.java`，按你的实际接线改 **CAN ID** 和 **方向**（见第 3 节）。
 5. `./gradlew build` 先确认能编译、单测能过（`./gradlew test` 单独跑单测），再 `./gradlew deploy` 部署。
 
@@ -103,9 +104,9 @@ kEjectRps                         // eject 飞轮转速，通常比 kShooterRps 
 kEjectFeedDuty                    // eject 时 feed 出力
 kEjectIntakeDuty                  // eject 时 intake 出力，正常保持 0
 
-// 反卡球（Elastic 上的 Anti-Jam 开关）与面板滑条
+// 反卡球（Elastic 上的 Anti-Jam 开关）与面板转速输入
 kAntiJamFeedDuty                  // 反卡球打开、还没到速时 feed 的反转出力（负值）；没有实车依据，上车再调
-kShooterMinRps / kShooterMaxRps   // 飞轮目标转速滑条的范围，越界的值会被夹回来
+kShooterMinRps / kShooterMaxRps   // 飞轮目标转速输入的范围，越界的值会被夹回来
 
 // Constants.Drive（自动要用）
 kDriveGearRatio / kWheelDiameterMeters   // 距离换算，必须标定
@@ -188,20 +189,30 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 `kDriveGearRatio` 还是占位值 1.0 的时候，第一次跑距离 / 角度类自动，Driver Station 会报一次警告
 提醒标定；不想标定就用 `Recorded (D-pad)`。
 
-**在 Elastic 里选自动**：开机后 `Auto Selector` 下拉框里选，默认是 `None`。
-比赛时只有被选中的那个会跑。
+**在 Elastic 里选自动**：打开布局的 `Main` 页签，在 `Auto Selector` 里选，默认是 `None`。
+比赛时只有被选中的那个会跑。`Auto Drive Direction` 可选 `Forward` / `Backward`，默认 `Backward`；
+`Auto Drive Distance (m)` 可选 0 ~ 1.8 米，步进 0.1 米。距离和方向在执行时读取，用于
+`Drive + Shoot` 和 `Drive + Intake`，不影响固定标定路线或录制回放。
 
 **内置的几套**：
 
 - `Recorded (D-pad)` —— **免标定的那条路**，跑十字键选中的那一条，见第 7 节
 - `Drive Test (2m / 90deg / 1m)` —— 量距离和角度准不准（要标定时才用）
-- `Shoot Only` —— 原地发射一发
-- `Drive + Shoot` —— 预起速 + 走 1.8 米 + 发射
-- `Drive + Intake` —— 边走边吸（演示 `raceWith` 并行）
+- `Shoot Only` —— 原地以自动专用转速发射
+- `Drive + Shoot` —— 预起速 + 按选定方向和距离行驶 + 以自动专用转速发射
+- `Drive + Intake` —— 按选定方向和距离边走边吸（演示 `raceWith` 并行）
 
-带发射的两套（`Shoot Only`、`Drive + Shoot`）共用一个发射时间窗 `kShotWindowSec`
-（`AutoRoutines.java`，默认 2 秒）：`shootCommand()` 自己不会结束，窗口一到就停。
+自动发射转速由 `Auto Shooter Target Speed (RPS)` 独立设置，默认 65 rps；手动 `NormalRps`
+不再影响这两套固定自动。带发射的两套共用发射时间窗 `kShotWindowSec`
+（`AutoRoutines.java`，默认 2 秒）：发射命令自己不会结束，窗口一到就停。
 球还没出去就停了就加长，球出去了还在空转就缩短。
+
+**距离上限的依据**：2026 Game Manual 给出的 Hub 中心距 Alliance Wall 为 158.6 in，Hub 深
+47 in，所以 Hub 背面距墙 `(158.6 − 47/2) × 0.0254 = 3.43154 m`。按 R104 的 110 in
+最大 ROBOT PERIMETER、R101 的周长不含保险杠，以及 R403 的每侧保险杠最多外伸 4 in，
+最大含保险杠车长按 `55 + 2×4 = 63 in` 计。贴着 Hub 背面沿无 Tower 路线倒退时，车轮位移
+几何上界为 `(135.1 − 63) × 0.0254 = 1.83134 m`，面板向下取 1.8 m。这是缺少实车车长时
+按最大合法车长得到的保守上限；实车距离仍要标定并低速验证。
 
 ### 标定（不标定自动一定不准）
 
@@ -335,32 +346,34 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 
 ### 可改：面板上直接调
 
-用 **Number Slider**（或 `Text Display` 的数字输入框），拖动后**下一轮循环就生效**，不用重新部署。
+距离用 **Number Slider**，转速用带提交按钮的 **Text Display** 数字输入框；调整后**下一轮循环就生效**，不用重新部署。
 
 | NT key | 内容 | 范围 | 重启后 |
 |---|---|---|---|
-| `/Dashboard/Shooter/Setpoint/NormalRps` | 正常发射的飞轮目标转速 | 0 ~ 120 | **保留** |
+| `/Dashboard/Shooter/Setpoint/NormalRps` | 手动正常发射的飞轮目标转速 | 0 ~ 120 | **保留** |
 | `/Dashboard/Shooter/AntiJam` | 反卡球开关（默认关） | 开 / 关 | **保留** |
+| `/Dashboard/Auto/Setpoint/ShooterRps` | 固定自动的独立飞轮目标转速 | 0 ~ 120 | **保留** |
+| `/Dashboard/Auto/Setpoint/DriveDistanceMeters` | 自动行驶距离 | 0 ~ 1.8 m | **保留** |
 | `/Dashboard/Shooter/Setpoint/EjectRps` | 往回发射转速 | 0 ~ 120 | 回默认值 |
 | `/Dashboard/Shooter/Setpoint/IdleRps` | 怠速（预起速 / 打完一发后空转） | 0 ~ 120 | 回默认值 |
 | `/Dashboard/Dumper/FeedDuty` | 发射时 feed 出力 | 0 ~ 1 | 回默认值 |
 | `/Dashboard/Dumper/IntakeDuty` | 收球时 intake 出力 | 0 ~ 1 | 回默认值 |
 
-> **重启后保留**的两项是 NetworkTables 的 persistent entry，值存在 roboRIO 的
+> **重启后保留**的四项是 NetworkTables 的 persistent entry，值存在 roboRIO 的
 > `/home/lvuser/networktables.json` 里，机器人程序重启后自动恢复，不用重调。其余四项存在
 > `Tunables.java` 里，**重启后回到 `Constants.java` 的默认值**，调满意了记得把数字抄回 `Constants`，
-> 不然下次开机就没了。
+> 不然下次开机就没了。自动程序与方向两个下拉框重启后分别回 `None` 和 `Backward`。
 >
-> 面板上填进去的 NaN / 无穷大会被忽略（沿用上一个值）；三个飞轮转速会被夹到 0 ~ 120（夹过的值
-> 写回面板，滑条跟着弹回），两个 duty 限制在 0 ~ 1。
+> 面板上填进去的 NaN / 无穷大会被忽略（沿用上一个值）；飞轮转速会被夹到 0 ~ 120，
+> 自动距离会被夹到 0 ~ 1.8（夹过的值写回面板，滑条跟着弹回），两个 duty 限制在 0 ~ 1。
 >
 > 两件事容易踩：持久化的值**优先于代码**，改了 `Constants.kShooterRps` 不会生效，想回到代码里的
 > 默认值就把滑条拖回去；值变化后 NetworkTables 大约 1 秒才存盘，改完立刻断电会丢这次改动。
 
 ### 建议的版面
 
-飞轮目标转速和反卡球这两个 widget，仓库的布局文件已经带了（下一节）。其余 key 想摆整齐，
-建议一个 `Tuning` tab，分三块：
+仓库布局的 `Main` 页签已经带上全部常用控件（下一节）。其余 key 想摆整齐，建议另加一个
+`Tuning` tab，分三块：
 
 - **左**：Shooter RPS / Target / Error 三个 Number，外加 AtSpeed 指示灯
 - **中**：三个 Setpoint 滑块
@@ -368,27 +381,38 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 
 调参时盯着 `ErrorRps`：稳态应该收敛到 ±2 以内，一直在正负之间来回跳说明 kP 大了。
 
-### 布局文件：飞轮目标转速 + 反卡球
+### 布局文件：Main 单页
 
-仓库带了一份布局 `src/main/deploy/elastic-layout.json`：一个 **Dumper** 页签、两个 widget，
-跟着代码一起部署，换电脑不用重摆。
+仓库带了一份布局 `src/main/deploy/elastic-layout-1219.json`：一个 **Main** 页签、八个 widget，
+跟着代码一起部署，换电脑不用重摆。所有控件都限制在 6 格（768）宽，适配截图中的窗口。
 
-| widget | 类型 | topic | 说明 |
-|---|---|---|---|
-| Shooter Target Speed (RPS) | `Number Slider` | `/Dashboard/Shooter/Setpoint/NormalRps` | 0 ~ 120 rps，步进 5，松手才发值 |
-| Anti-Jam | `Toggle Switch` | `/Dashboard/Shooter/AntiJam` | 反卡球开关，默认关 |
+| widget | 类型 | topic / 作用 |
+|---|---|---|
+| E-Stop | `Toggle Button` | `/Dashboard/EStop`，取消所有命令并停输出 |
+| A-Stop (Auto) | `Toggle Button` | `/Dashboard/Auto/AStop`，只停当前自动 |
+| Anti-Jam | `Toggle Switch` | 反卡球开关，默认关 |
+| Auto Selector | `ComboBox Chooser` | `/SmartDashboard/Auto Selector`，默认 None |
+| Auto Drive Direction | `ComboBox Chooser` | `/SmartDashboard/Auto Drive Direction`，默认 Backward |
+| Auto Drive Distance (m) | `Number Slider` | 0 ~ 1.8 m，步进 0.1，松手才发值 |
+| Auto Shooter Target Speed (RPS) | `Text Display` | 固定自动专用数字输入，0 ~ 120 rps |
+| Shooter Target Speed (RPS) | `Text Display` | 手动专用数字输入，0 ~ 120 rps |
 
 怎么用：
 
 1. 部署代码（`src/main/deploy/` 下的文件会一起传上去）。
-2. Elastic 连上机器人后按 `Ctrl+D`（Load Layout From Robot）→ 选 `elastic-layout` → `Full Reload`。
-   没连机器人也可以 `File → Open Layout` 直接打开仓库里这个文件。
+2. Elastic 连上机器人后按 `Ctrl+D`（Load Layout From Robot）→ 选 `elastic-layout-1219` → `Full Reload`。
+   没连机器人也可以 `File → Open Layout` 直接打开仓库里这个文件；下拉框要连上机器人后才有选项。
 3. 其他 key 照上面的表手动 Add widget，或者往这个文件里继续加。
 
-**滑条改的是什么**：正常发射（RT）的飞轮目标转速，也就是 `kShooterRps` 那个量。松手后下一轮循环
-就生效，不用重新部署；它是持久化的，重启后保留。滑到 0 等于"这一发不发射"：飞轮停、feed 不转，
-不会往停着的飞轮里送球。滑条只能落在刻度上（5 的倍数），要别的数就用别的工具往这个 key 写，
-越界的值会被夹回 0 ~ 120。
+**软件停止按钮**：E-Stop 取消所有命令，并在每个周期停止底盘和机构输出；复位顺序为
+**Disable → 再按一次 E-Stop 清除 → Enable**。A-Stop 取消当前自动并持续停输出，清除按钮不会让
+这次自动重新启动；下一次自动开始时读取当前按钮状态。这两个按钮通过程序取消命令并写零输出，
+不改变 roboRIO 的硬件使能状态。
+
+**手动与自动转速分开**：`Shooter Target Speed` 只改手动 RT 发射及录制时录下的动作；
+`Auto Shooter Target Speed` 只改 `Shoot Only` 和 `Drive + Shoot`。两套设置都持久化，重启后保留。
+数字输入后点提交；转速为 0 时飞轮停、feed 不转。自动距离与方向同时用于 `Drive + Shoot` 和
+`Drive + Intake`，录制回放仍按 CSV 原样执行。
 
 ### Widget 类型速查
 
@@ -398,17 +422,18 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 | 大字号显示 | `Large Text Display` | `topic`, `period` |
 | 可拖动的参数 | `Number Slider` | `topic`, `min_value`, `max_value`, `divisions`, `update_continuously` |
 | 开关 | `Toggle Switch` | `topic` |
+| 锁存按钮 | `Toggle Button` | `topic`, `period`, `data_type` |
 | 只读条形图 | `Number Bar` | `topic`, `min_value`, `max_value` |
 | 是否到速 | `Boolean Box` | `topic`, `true_color`, `false_color` |
 | 转速曲线 | `Graph` | `topic`, `time_displayed`, `min_value`, `max_value` |
 | 自动选择器 | `ComboBox Chooser` | `topic` = `/SmartDashboard/Auto Selector` |
 
 滑块的 `update_continuously`（旧名 `publish_all`）打开的话拖动过程中持续发值，关掉则松手才发；
-仓库自带的滑条是关的，免得拖动途中飞轮追着一串中间值跑。
+仓库自带的自动距离滑条是关的，松手后才改变目标距离。
 
 滑块的 `divisions` 是**刻度个数**，步进 = `(max − min) / (divisions − 1)`，而且每个刻度都会画一个标签：
-飞轮转速 `0 ~ 120` 用 25（步进 5），duty `0 ~ 1` 用 21（步进 0.05）。
-别给飞轮转速填 60——那样步进是 2.03，默认的 65 对不上刻度。
+自动距离 `0 ~ 1.8` 用 19（步进 0.1），duty `0 ~ 1` 用 21（步进 0.05）。两个转速控件使用
+`Text Display + show_submit_button`，避免 25 个刻度标签在 6 格宽度下重叠。
 
 **手改布局 json 的话**（按 Elastic 2026.1.1 的源码核对过，`ElasticLayoutTest` 每次构建都会验）：
 

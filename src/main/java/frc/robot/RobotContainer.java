@@ -21,7 +21,10 @@ public class RobotContainer {
 
   private final DriveSubsystem m_drive = new DriveSubsystem();
   private final DumperSubsystem m_dumper = new DumperSubsystem();
-  private final AutoRoutines m_autoRoutines = new AutoRoutines(m_drive, m_dumper);
+  private final SendableChooser<AutoRoutines.DriveDirection> m_autoDirectionChooser =
+      new SendableChooser<>();
+  private final AutoRoutines m_autoRoutines =
+      new AutoRoutines(m_drive, m_dumper, m_autoDirectionChooser::getSelected);
   private final PathRecorder m_recorder = new PathRecorder(m_drive, m_dumper);
 
   /** 只负责往 Elastic 发数据，没有命令，不需要接线。 */
@@ -34,6 +37,7 @@ public class RobotContainer {
   public RobotContainer() {
     configureDefaultCommands();
     configureBindings();
+    configureAutoDirectionChooser();
     configureAutoChooser();
   }
 
@@ -98,6 +102,13 @@ public class RobotContainer {
     return leftTrigger.and(shooting.negate()).and(ejecting.negate()).and(unjamming.negate());
   }
 
+  /** 自动直线行驶方向，默认后退；Forward / Backward 会显示在 Elastic 下拉框里。 */
+  private void configureAutoDirectionChooser() {
+    m_autoDirectionChooser.setDefaultOption("Backward", AutoRoutines.DriveDirection.BACKWARD);
+    m_autoDirectionChooser.addOption("Forward", AutoRoutines.DriveDirection.FORWARD);
+    SmartDashboard.putData("Auto Drive Direction", m_autoDirectionChooser);
+  }
+
   /**
    * 自动程序选择器。
    *
@@ -125,22 +136,33 @@ public class RobotContainer {
     return m_autoChooser.getSelected();
   }
 
-  /** 自动开始时清状态，避免测试模式留下的输出。 */
-  public void onAutoInit() {
+  public boolean isAStopRequested() {
+    return m_dashboard.isAStopRequested();
+  }
+
+  public boolean isEStopRequested() {
+    return m_dashboard.isEStopRequested();
+  }
+
+  /** 停止底盘与全部机构输出。 */
+  public void stopOutputs() {
     m_dumper.stopAll();
     m_drive.stop();
+  }
+
+  /** 自动开始时清状态，避免测试模式留下的输出。 */
+  public void onAutoInit() {
+    stopOutputs();
   }
 
   /** teleop 开始时清状态，避免上一局残留的输出。 */
   public void onTeleopInit() {
     m_drive.resetDriveDirection();
-    m_dumper.stopAll();
-    m_drive.stop();
+    stopOutputs();
   }
 
   /** 机器人一 disable 就停机构，安全第一。 */
   public void onDisabled() {
-    m_dumper.stopAll();
-    m_drive.stop();
+    stopOutputs();
   }
 }

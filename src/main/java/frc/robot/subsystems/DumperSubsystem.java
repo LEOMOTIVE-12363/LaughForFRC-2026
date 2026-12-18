@@ -16,6 +16,7 @@ import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import frc.robot.Constants;
 import frc.robot.Tunables;
+import java.util.function.DoubleSupplier;
 
 /**
  * Dumper：intake roller（收球）+ 两颗 feed（送球）+ 一颗主 roller（发射轮）。
@@ -207,10 +208,6 @@ public class DumperSubsystem extends SubsystemBase {
     m_shooter.setControl(m_shooterVelocity.withVelocity(m_targetRps));
   }
 
-  private void runShootCycle() {
-    runShotCycle(Tunables.shooterRps, Tunables.feedDuty);
-  }
-
   /**
    * 正常发射和往回发射共用的"上速 -> 锁存 -> 送球"循环。
    *
@@ -355,9 +352,19 @@ public class DumperSubsystem extends SubsystemBase {
     return Commands.startEnd(this::startIntake, this::stopIntake, this).withName("Intake");
   }
 
-  /** 按住：加速 -> 到速后送球发射。松手后若预起速仍开着，飞轮继续空转。 */
+  /** 手动发射：目标只读 Elastic 的 NormalRps。 */
   public Command shootCommand() {
-    return Commands.run(this::runShootCycle, this)
+    return shootCommand(() -> Tunables.shooterRps);
+  }
+
+  /** 固定自动发射：目标只读独立的 Auto Shooter Target Speed。 */
+  public Command autoShootCommand() {
+    return shootCommand(() -> Tunables.autoShooterRps).withName("AutoShoot");
+  }
+
+  /** 按住：加速 -> 到速后送球发射。松手后若预起速仍开着，飞轮继续空转。 */
+  private Command shootCommand(DoubleSupplier targetRps) {
+    return Commands.run(() -> runShotCycle(targetRps.getAsDouble(), Tunables.feedDuty), this)
         .finallyDo(
             () -> {
               m_feedGate.reset();
