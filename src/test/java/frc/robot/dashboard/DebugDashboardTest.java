@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
 
-/** 面板抄回来的参数怎么清洗（{@link DebugDashboard} 里的两个纯函数）。 */
+/** 面板抄回来的参数怎么清洗（{@link DebugDashboard} 里的几个纯函数）。 */
 class DebugDashboardTest {
 
   @Test
@@ -19,6 +19,16 @@ class DebugDashboardTest {
     assertEquals(65.0, DebugDashboard.finiteOrDefault(Double.NaN, 65.0));
     assertEquals(65.0, DebugDashboard.finiteOrDefault(Double.POSITIVE_INFINITY, 65.0));
     assertEquals(65.0, DebugDashboard.finiteOrDefault(Double.NEGATIVE_INFINITY, 65.0));
+  }
+
+  @Test
+  void shooterRpsIsClampedToTheSliderRange() {
+    assertEquals(72.5, DebugDashboard.rpsOrDefault(72.5, 65.0));
+    assertEquals(120.0, DebugDashboard.rpsOrDefault(150.0, 65.0), "超出滑条上限的值夹回上限");
+    assertEquals(0.0, DebugDashboard.rpsOrDefault(-4.0, 65.0), "目标转速不该被填成反向");
+    assertEquals(65.0, DebugDashboard.rpsOrDefault(Double.NaN, 65.0));
+    assertEquals(
+        120.0, DebugDashboard.rpsOrDefault(Double.NaN, 150.0), "上一个值自己出界，同样要夹");
   }
 
   @Test

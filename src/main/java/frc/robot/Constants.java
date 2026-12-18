@@ -168,6 +168,28 @@ public final class Constants {
     /** 认定"到速"的容差（rps）。 */
     public static final double kShooterToleranceRps = 3.0;
 
+    // ---- Elastic 面板：飞轮目标转速与反卡球 ----
+    /**
+     * 飞轮目标转速的上下限（rps）：面板滑条的范围，也是从面板抄回来时的夹取范围。
+     *
+     * <p>滑出界或从别处填进来的越界值会被夹回这个范围。上限 120 低于 Kraken X44 的空载转速
+     * （约 129 rps），给电池压降留一点余量。
+     */
+    public static final double kShooterMinRps = 0.0;
+
+    public static final double kShooterMaxRps = 120.0;
+
+    /** 反卡球开关的默认值：关。打开后的发射时序见 {@code DumperSubsystem#runShotCycle}。 */
+    public static final boolean kAntiJamDefault = false;
+
+    /**
+     * 反卡球打开、飞轮还没到速时 feed 的出力（负值 = 反转，把球退离正在加速的飞轮）。
+     *
+     * <p><b>没有实车依据</b>：先取和 {@code kFeedAssistDuty} 同一个量级，往轻里取——退不动球
+     * 只是等于没开，退得太猛会把球整个退出仓。上车试了再调。
+     */
+    public static final double kAntiJamFeedDuty = -0.25;
+
     /**
      * 回放整段录像时，等飞轮到速的最长时间（秒）。每次目标转速往上跳（比如 怠速 -> 发射）
      * 都重新计时。
