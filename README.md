@@ -47,12 +47,12 @@ E-Stop / A-Stop、反卡球、自动程序、方向、距离和手动 / 自动�
 
 ---
 
-## 2. 按键（Xbox / PS4，port 0）
+## 2. 按键（GameSir T3 Pro，port 0）
 
-在 Elastic `Main` 页签的 `Controller Layout` 选择手柄布局，默认 `Xbox`，选择会持久化。
-T3 Pro 用 XInput 时选 Xbox，用 DS4 时选 PS4；非当前布局的按键会被屏蔽。
+只针对 T3 Pro。在 Elastic `Main` 页签的 `T3 Pro Layout` 选择输入模式，默认 `XInput`，选择会持久化。
+手柄用 XInput 时选 `XInput`，用 DS4 时选 `DS4`；非当前模式的按键会被屏蔽。
 
-| 操作 | Xbox | PS4 | 行为 |
+| 操作 | XInput | DS4 | 行为 |
 |---|---|---|---|
 | 驾驶 | 左摇杆 Y / 右摇杆 X | 同左 | 前后 / 转向，带死区 + 平方输入 |
 | 收球 | 按住 **LT** | **L2** | intake 全速 + feed 低速辅助吸入；发射 / 往回发射 / 吐球按住时让路，松开自动恢复 |
@@ -365,7 +365,7 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 > **重启后保留**的四项是 NetworkTables 的 persistent entry，值存在 roboRIO 的
 > `/home/lvuser/networktables.json` 里，机器人程序重启后自动恢复，不用重调。其余四项存在
 > `Tunables.java` 里，**重启后回到 `Constants.java` 的默认值**，调满意了记得把数字抄回 `Constants`，
-> 不然下次开机就没了。自动程序与方向两个下拉框重启后分别回 `None` 和 `Backward`；`Controller Layout` 选择会保留。
+> 不然下次开机就没了。自动程序与方向两个下拉框重启后分别回 `None` 和 `Backward`；`T3 Pro Layout` 选择会保留。
 >
 > 面板上填进去的 NaN / 无穷大会被忽略（沿用上一个值）；飞轮转速会被夹到 0 ~ 120，
 > 自动距离会被夹到 0 ~ 1.8（夹过的值写回面板，滑条跟着弹回），两个 duty 限制在 0 ~ 1。
@@ -396,7 +396,7 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 | Anti-Jam | `Toggle Switch` | 反卡球开关，默认关 |
 | Auto Selector | `ComboBox Chooser` | `/SmartDashboard/Auto Selector`，默认 None |
 | Auto Drive Direction | `ComboBox Chooser` | `/SmartDashboard/Auto Drive Direction`，默认 Backward |
-| Controller Layout | `ComboBox Chooser` | `/SmartDashboard/Controller Layout`，Xbox / PS4，默认 Xbox，持久化 |
+| T3 Pro Layout | `ComboBox Chooser` | `/SmartDashboard/Controller Layout`，XInput / DS4，默认 XInput，持久化 |
 | Auto Drive Distance (m) | `Number Slider` | 0 ~ 1.8 m，步进 0.1，松手才发值 |
 | Auto Shooter Target Speed (RPS) | `Text Display` | 固定自动专用数字输入，0 ~ 120 rps |
 | Shooter Target Speed (RPS) | `Text Display` | 手动专用数字输入，0 ~ 120 rps |
