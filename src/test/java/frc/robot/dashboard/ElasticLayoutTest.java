@@ -76,7 +76,8 @@ class ElasticLayoutTest {
           "/Recorder/Frames",
           "/Recorder/Slot",
           "/SmartDashboard/Auto Selector",
-          "/SmartDashboard/Auto Drive Direction");
+          "/SmartDashboard/Auto Drive Direction",
+          "/SmartDashboard/Controller Layout");
 
   private JsonNode m_root;
 
@@ -173,6 +174,7 @@ class ElasticLayoutTest {
     assertHasWidget("Toggle Button", "/Dashboard/EStop");
     assertHasWidget("ComboBox Chooser", "/SmartDashboard/Auto Selector");
     assertHasWidget("ComboBox Chooser", "/SmartDashboard/Auto Drive Direction");
+    assertHasWidget("ComboBox Chooser", "/SmartDashboard/Controller Layout");
     assertHasWidget("Number Slider", "/Dashboard/Auto/Setpoint/DriveDistanceMeters");
     assertHasNumericInput("/Dashboard/Auto/Setpoint/ShooterRps");
   }

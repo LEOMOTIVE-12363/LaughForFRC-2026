@@ -37,6 +37,8 @@ class RobotContainerTest {
     boolean rightBumper;
     boolean y;
     boolean b;
+    boolean x;
+    boolean ps4Layout;
   }
 
   private final CommandScheduler m_scheduler = CommandScheduler.getInstance();
@@ -167,6 +169,33 @@ class RobotContainerTest {
     m_driver.leftTrigger = true;
     step();
     assertTrue(m_rig.intake, "重新按下 LT 才会收球");
+  }
+
+  @Test
+  void controllerLayoutTriggerOnlyUsesTheSelectedLayout() {
+    EventLoop loop = new EventLoop();
+    m_scheduler.setActiveButtonLoop(loop);
+    Trigger xbox = button(() -> m_driver.x, loop);
+    Trigger ps4 = button(() -> m_driver.y, loop);
+    Trigger selected = RobotContainer.layoutTrigger(() -> m_driver.ps4Layout, xbox, ps4);
+
+    m_driver.x = true;
+    step();
+    assertTrue(selected.getAsBoolean(), "Xbox 模式下应读取 Xbox 按键");
+
+    m_driver.x = false;
+    m_driver.ps4Layout = true;
+    step();
+    assertFalse(selected.getAsBoolean(), "PS4 模式下应屏蔽 Xbox 按键");
+
+    m_driver.y = true;
+    step();
+    assertTrue(selected.getAsBoolean(), "PS4 模式下应读取 PS4 按键");
+
+    m_driver.y = false;
+    m_driver.ps4Layout = false;
+    step();
+    assertFalse(selected.getAsBoolean(), "切回 Xbox 后应屏蔽 PS4 按键");
   }
 
   /** 跑一个调度器周期（20ms 一拍）。 */

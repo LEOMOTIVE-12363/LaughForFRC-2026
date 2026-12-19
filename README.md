@@ -47,38 +47,41 @@ E-Stop / A-Stop、反卡球、自动程序、方向、距离和手动 / 自动�
 
 ---
 
-## 2. 按键（Xbox 手柄，port 0）
+## 2. 按键（Xbox / PS4，port 0）
 
-| 操作 | 按键 | 行为 |
-|---|---|---|
-| 驾驶 | 左摇杆 Y / 右摇杆 X | 前后 / 转向，带死区 + 平方输入 |
-| 收球 | 按住 **LT** | intake 全速 + feed 低速辅助吸入；发射 / 往回发射 / 吐球按住时让路，松开自动恢复 |
-| 发射 | 按住 **RT** | 主 roller 闭环加速 → **到速后** feed 才送球 |
-| 预起速 | 按一下 **X** | 切换开关：开启后飞轮保持空转，再按一次关闭 |
-| 往回发射 | 按住 **RB** | 飞轮用 `kEjectRps`，**到速后** feed 才送球 |
-| 换头 | 按一下 **LB** | 驾驶方向翻转（前后 + 转向同时镜像），再按一下翻回来 |
-| 吐球 | 按住 **Y** | intake + feed 同时反转；松手后停 intake + feed，预起速不变（开着就继续空转） |
-| 全停 | **B** | 所有机构停（同时关掉预起速） |
-| 选自动 | **十字键 ← / ↑ / →** | 选第 1 / 2 / 3 条自动（`/Recorder/Slot` 看当前是第几条） |
-| 录制 | 按一下 **↓** | 开始 / 停止录制，整段存到当前这条 |
-| 调试收球 | **A** | 收 0.4 秒后自动停（一个人也能测） |
+在 Elastic `Main` 页签的 `Controller Layout` 选择手柄布局，默认 `Xbox`，选择会持久化。
+T3 Pro 用 XInput 时选 Xbox，用 DS4 时选 PS4；非当前布局的按键会被屏蔽。
 
-**预起速和发射的配合**：X 开启后，按 RT 打完一发松手，飞轮会**回落到怠速 `kPreSpinRps`**
-（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；只有按 X 或 B
-才会真正停下来（Y 吐球不影响预起速）。想让预起速直接保持发射转速，把 `kPreSpinRps`
-设成和 `kShooterRps` 一样。
+| 操作 | Xbox | PS4 | 行为 |
+|---|---|---|---|
+| 驾驶 | 左摇杆 Y / 右摇杆 X | 同左 | 前后 / 转向，带死区 + 平方输入 |
+| 收球 | 按住 **LT** | **L2** | intake 全速 + feed 低速辅助吸入；发射 / 往回发射 / 吐球按住时让路，松开自动恢复 |
+| 发射 | 按住 **RT** | **R2** | 主 roller 闭环加速 → **到速后** feed 才送球 |
+| 预起速 | 按一下 **X** | **Square** | 切换开关：开启后飞轮保持空转，再按一次关闭 |
+| 往回发射 | 按住 **RB** | **R1** | 飞轮用 `kEjectRps`，**到速后** feed 才送球 |
+| 换头 | 按一下 **LB** | **L1** | 驾驶方向翻转（前后 + 转向同时镜像），再按一下翻回来 |
+| 吐球 | 按住 **Y** | **Triangle** | intake + feed 同时反转；松手后停 intake + feed，预起速不变 |
+| 全停 | **B** | **Circle** | 所有机构停（同时关掉预起速） |
+| 选自动 | **十字键 ← / ↑ / →** | 同左 | 选第 1 / 2 / 3 条自动（`/Recorder/Slot` 看当前槽位） |
+| 录制 | 按一下 **↓** | 同左 | 开始 / 停止录制，整段存到当前这条 |
+| 调试收球 | **A** | **Cross** | 收 0.4 秒后自动停（一个人也能测） |
+
+**预起速和发射的配合**：X / Square 开启后，按 RT / R2 打完一发松手，飞轮会
+**回落到怠速 `kPreSpinRps`**（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；
+只有按 X / Square 或 B / Circle 才会真正停下来（Y / Triangle 吐球不影响预起速）。
+想让预起速直接保持发射转速，把 `kPreSpinRps` 设成和 `kShooterRps` 一样。
 
 **反卡球（Elastic 上的 Anti-Jam 开关，默认关）**：关着时就是上面的时序——第一次到速后 feed 一直送球，
 中途掉速也不停。打开后多两道保护：飞轮还没到速时 feed 先**反转**，把球退离正在加速的飞轮
-（出力 `kAntiJamFeedDuty`）；上过速之后再掉速就**停喂**，等飞轮回到速再接着送。往回发射（RB）和
+（出力 `kAntiJamFeedDuty`）；上过速之后再掉速就**停喂**，等飞轮回到速再接着送。往回发射（RB / R1）和
 自动里的发射走的是同一个循环，开关同样生效；录制回放不受影响（它自己等速）。
-球已经卡死了想马上吐出来，还是按 **Y**。
+球已经卡死了想马上吐出来，还是按 **Y / Triangle**。
 
-**收球让路**：收球（LT）给发射（RT）、往回发射（RB）、吐球（Y）让路——那三个按住时收球不转，
-松开之后只要 LT 还按着，收球自动恢复，不用重按；发射打到一半按下 LT 也不会打断发射。
-按过 B 之后要重新按 LT 才会收球。
+**收球让路**：收球（LT / L2）给发射（RT / R2）、往回发射（RB / R1）、吐球（Y / Triangle）让路——
+那三个按住时收球不转，松开之后只要 LT / L2 还按着，收球自动恢复，不用重按；
+发射打到一半按下 LT / L2 也不会打断发射。按过 B / Circle 之后要重新按 LT / L2 才会收球。
 
-**换头（LB）**：按一下，前后和转向同时镜像，等同于驾驶员站到车的另一头；再按一下翻回来。
+**换头（LB / L1）**：按一下，前后和转向同时镜像，等同于驾驶员站到车的另一头；再按一下翻回来。
 当前状态在 Elastic 的 `/Drive/Flipped` 里可见。**每次 teleop 开始会自动复位成正向**，
 避免上一局忘了翻回来、下一局一推杆就倒着冲出去。
 
@@ -362,7 +365,7 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 > **重启后保留**的四项是 NetworkTables 的 persistent entry，值存在 roboRIO 的
 > `/home/lvuser/networktables.json` 里，机器人程序重启后自动恢复，不用重调。其余四项存在
 > `Tunables.java` 里，**重启后回到 `Constants.java` 的默认值**，调满意了记得把数字抄回 `Constants`，
-> 不然下次开机就没了。自动程序与方向两个下拉框重启后分别回 `None` 和 `Backward`。
+> 不然下次开机就没了。自动程序与方向两个下拉框重启后分别回 `None` 和 `Backward`；`Controller Layout` 选择会保留。
 >
 > 面板上填进去的 NaN / 无穷大会被忽略（沿用上一个值）；飞轮转速会被夹到 0 ~ 120，
 > 自动距离会被夹到 0 ~ 1.8（夹过的值写回面板，滑条跟着弹回），两个 duty 限制在 0 ~ 1。
@@ -383,7 +386,7 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 
 ### 布局文件：Main 单页
 
-仓库带了一份布局 `src/main/deploy/elastic-layout-1219.json`：一个 **Main** 页签、八个 widget，
+仓库带了一份布局 `src/main/deploy/elastic-layout-1219.json`：一个 **Main** 页签、九个 widget，
 跟着代码一起部署，换电脑不用重摆。所有控件都限制在 6 格（768）宽，适配截图中的窗口。
 
 | widget | 类型 | topic / 作用 |
@@ -393,6 +396,7 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 | Anti-Jam | `Toggle Switch` | 反卡球开关，默认关 |
 | Auto Selector | `ComboBox Chooser` | `/SmartDashboard/Auto Selector`，默认 None |
 | Auto Drive Direction | `ComboBox Chooser` | `/SmartDashboard/Auto Drive Direction`，默认 Backward |
+| Controller Layout | `ComboBox Chooser` | `/SmartDashboard/Controller Layout`，Xbox / PS4，默认 Xbox，持久化 |
 | Auto Drive Distance (m) | `Number Slider` | 0 ~ 1.8 m，步进 0.1，松手才发值 |
 | Auto Shooter Target Speed (RPS) | `Text Display` | 固定自动专用数字输入，0 ~ 120 rps |
 | Shooter Target Speed (RPS) | `Text Display` | 手动专用数字输入，0 ~ 120 rps |

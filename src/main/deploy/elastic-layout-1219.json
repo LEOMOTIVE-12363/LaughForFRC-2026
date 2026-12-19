@@ -50,7 +50,7 @@
             "title": "Auto Selector",
             "x": 0.0,
             "y": 128.0,
-            "width": 512.0,
+            "width": 256.0,
             "height": 128.0,
             "type": "ComboBox Chooser",
             "properties": {
@@ -61,13 +61,26 @@
           },
           {
             "title": "Auto Drive Direction",
-            "x": 512.0,
+            "x": 256.0,
             "y": 128.0,
             "width": 256.0,
             "height": 128.0,
             "type": "ComboBox Chooser",
             "properties": {
               "topic": "/SmartDashboard/Auto Drive Direction",
+              "period": 0.1,
+              "sort_options": false
+            }
+          },
+          {
+            "title": "Controller Layout",
+            "x": 512.0,
+            "y": 128.0,
+            "width": 256.0,
+            "height": 128.0,
+            "type": "ComboBox Chooser",
+            "properties": {
+              "topic": "/SmartDashboard/Controller Layout",
               "period": 0.1,
               "sort_options": false
             }
