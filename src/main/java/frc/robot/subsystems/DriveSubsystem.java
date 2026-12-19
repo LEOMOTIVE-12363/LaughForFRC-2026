@@ -1,5 +1,6 @@
 package frc.robot.subsystems;
 
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.DutyCycleOut;
 import com.ctre.phoenix6.hardware.TalonFX;
@@ -60,9 +61,41 @@ public class DriveSubsystem extends SubsystemBase {
   private final BooleanPublisher m_flippedPub =
       NetworkTableInstance.getDefault().getBooleanTopic("/Drive/Flipped").publish();
 
+  // 电机故障诊断：请求输出 / 电压 / 电流 / CAN 连接（判别表见 README 第 8 节）
+  private final DoublePublisher m_leftOutputPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/LeftOutput").publish();
+  private final DoublePublisher m_rightOutputPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/RightOutput").publish();
+  private final DoublePublisher m_leftVoltagePub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/LeftVoltage").publish();
+  private final DoublePublisher m_rightVoltagePub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/RightVoltage").publish();
+  private final DoublePublisher m_leftSupplyPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/LeftSupplyCurrent").publish();
+  private final DoublePublisher m_rightSupplyPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/RightSupplyCurrent").publish();
+  private final DoublePublisher m_leftStatorPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/LeftStatorCurrent").publish();
+  private final DoublePublisher m_rightStatorPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Drive/RightStatorCurrent").publish();
+  private final BooleanPublisher m_leftConnectedPub =
+      NetworkTableInstance.getDefault().getBooleanTopic("/Drive/LeftConnected").publish();
+  private final BooleanPublisher m_rightConnectedPub =
+      NetworkTableInstance.getDefault().getBooleanTopic("/Drive/RightConnected").publish();
+
   public DriveSubsystem() {
-    m_left.getConfigurator().apply(buildConfig(Constants.Drive.kLeftInverted));
-    m_right.getConfigurator().apply(buildConfig(Constants.Drive.kRightInverted));
+    checkConfig(
+        "DriveSubsystem 左底盘电机 (CAN " + Constants.Drive.kLeftMotorId + ")",
+        m_left.getConfigurator().apply(buildConfig(Constants.Drive.kLeftInverted)));
+    checkConfig(
+        "DriveSubsystem 右底盘电机 (CAN " + Constants.Drive.kRightMotorId + ")",
+        m_right.getConfigurator().apply(buildConfig(Constants.Drive.kRightInverted)));
+
+    // 电流信号默认 4Hz，诊断太迟钝，提到 20Hz（电压默认 100Hz，不用动）
+    m_left.getSupplyCurrent().setUpdateFrequency(20);
+    m_left.getStatorCurrent().setUpdateFrequency(20);
+    m_right.getSupplyCurrent().setUpdateFrequency(20);
+    m_right.getStatorCurrent().setUpdateFrequency(20);
 
     for (PIDController pid : new PIDController[] {m_leftPid, m_rightPid}) {
       pid.setTolerance(Constants.Drive.kAutoToleranceMeters);
@@ -71,6 +104,13 @@ public class DriveSubsystem extends SubsystemBase {
     }
 
     stop();
+  }
+
+  /** 配置下发失败时在 Driver Station 明确报出电机名称和状态码，不吞错。 */
+  private static void checkConfig(String motorName, StatusCode status) {
+    if (!status.isOK()) {
+      DriverStation.reportError(motorName + " 配置下发失败: " + status.getName(), false);
+    }
   }
 
   private TalonFXConfiguration buildConfig(boolean inverted) {
@@ -325,5 +365,16 @@ public class DriveSubsystem extends SubsystemBase {
     m_leftPub.set(getLeftPositionMeters());
     m_rightPub.set(getRightPositionMeters());
     m_flippedPub.set(m_driveFlipped);
+
+    m_leftOutputPub.set(m_lastLeftOutput);
+    m_rightOutputPub.set(m_lastRightOutput);
+    m_leftVoltagePub.set(m_left.getMotorVoltage().getValueAsDouble());
+    m_rightVoltagePub.set(m_right.getMotorVoltage().getValueAsDouble());
+    m_leftSupplyPub.set(m_left.getSupplyCurrent().getValueAsDouble());
+    m_rightSupplyPub.set(m_right.getSupplyCurrent().getValueAsDouble());
+    m_leftStatorPub.set(m_left.getStatorCurrent().getValueAsDouble());
+    m_rightStatorPub.set(m_right.getStatorCurrent().getValueAsDouble());
+    m_leftConnectedPub.set(m_left.isConnected());
+    m_rightConnectedPub.set(m_right.isConnected());
   }
 }

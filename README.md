@@ -210,6 +210,10 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 （`AutoRoutines.java`，默认 2 秒）：发射命令自己不会结束，窗口一到就停。
 球还没出去就停了就加长，球出去了还在空转就缩短。
 
+**底盘在自动里的行为**：手柄驾驶是底盘的默认命令，只在 teleop 输出。自动选 `None` 或
+`Shoot Only` 时、以及自动结束后，底盘保持停止，不读摇杆、不会自己乱跑
+（该停止行为由另一个任务实现）。
+
 **距离上限的依据**：2026 Game Manual 给出的 Hub 中心距 Alliance Wall 为 158.6 in，Hub 深
 47 in，所以 Hub 背面距墙 `(158.6 − 47/2) × 0.0254 = 3.43154 m`。按 R104 的 110 in
 最大 ROBOT PERIMETER、R101 的周长不含保险杠，以及 R403 的每侧保险杠最多外伸 4 in，
@@ -346,6 +350,42 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 | `/Dashboard/Drive/Flipped` | 是否换头 | `Boolean Box` |
 | `/Dashboard/Auto/Slot` | 当前第几条自动 | `Text Display` |
 | `/Dashboard/Auto/Recording` | 是否在录 | `Boolean Box` |
+
+### 电机遥测与故障判别（/Drive 与 /Dumper，只读）
+
+两个子系统把每颗电机的请求输出、电压、电流和 CAN 连接状态直接发到 NT（不经
+DebugDashboard；单位 V / A，电流按 20 Hz 更新，电压按 Phoenix 默认 100 Hz）。
+和第 3 节「必须按实际硬件改的常量」配合，用来快速区分「软件没输出」、
+「电气没供上电」和「机械卡住」三类问题。
+
+| NT key | 内容 |
+|---|---|
+| `/Drive/LeftOutput` / `/Drive/RightOutput` | 左右底盘最近一次请求输出（-1 ~ 1） |
+| `/Drive/LeftVoltage` / `/Drive/RightVoltage` | 左右底盘电机电压 |
+| `/Drive/LeftSupplyCurrent` / `/Drive/RightSupplyCurrent` | 左右底盘供电电流 |
+| `/Drive/LeftStatorCurrent` / `/Drive/RightStatorCurrent` | 左右底盘定子电流 |
+| `/Drive/LeftConnected` / `/Drive/RightConnected` | 左右底盘 CAN 连接 |
+| `/Dumper/FeedDuty` | 两颗 feed 的请求 duty（leader 的请求值代表本组；注意与可改参数 `/Dashboard/Dumper/FeedDuty` 不同） |
+| `/Dumper/FeedLeaderVoltage` / `/Dumper/FeedFollowerVoltage` | 两颗 feed 各自电压 |
+| `/Dumper/FeedLeaderSupplyCurrent` / `/Dumper/FeedFollowerSupplyCurrent` | 两颗 feed 各自供电电流 |
+| `/Dumper/FeedLeaderStatorCurrent` / `/Dumper/FeedFollowerStatorCurrent` | 两颗 feed 各自定子电流 |
+| `/Dumper/FeedLeaderConnected` / `/Dumper/FeedFollowerConnected` | 两颗 feed 各自 CAN 连接 |
+| `/Dumper/ShooterVoltage` / `/Dumper/ShooterSupplyCurrent` | 发射轮电压 / 供电电流 |
+| `/Dumper/ShooterStatorCurrent` / `/Dumper/ShooterConnected` | 发射轮定子电流 / CAN 连接 |
+
+**判别表**（`Connected` 超过 0.5 秒没收到设备心跳就会报 false）：
+
+| 观察 | 结论 |
+|---|---|
+| `Connected` = false | CAN 断链：查 CAN 线、ID 冲突，或该电机没上电；输出照发，但电机不会动 |
+| 请求输出 ≠ 0 且 `Voltage` ≈ 0 | 输出没到电机：查电池 / 主断路器、使能状态和电机控制器 |
+| 请求输出 ≠ 0、`Voltage` ≈ 电池电压、机构不动 | 机械问题：堵转 / 卡球 / 传动脱开；对照电流确认 |
+| `SupplyCurrent` / `StatorCurrent` 持续顶到限流值 | 堵转或摩擦过大，查机械；两颗 feed 的限流是关的，更要盯住 |
+| 电压正常但 `ShooterRps` 不涨 | 编码器 / 速度环问题（gear ratio、接线、增益） |
+
+每颗电机的 `getConfigurator().apply(...)` 都会检查状态码，失败时 Driver Station 报
+error（带电机名和状态码）；`Shoot Only` / `Drive + Shoot` 启动时若
+`Auto Shooter Target Speed` ≤ 0，会报一次警告：shooter 与 feed 都不会有输出。
 
 ### 可改：面板上直接调
 
