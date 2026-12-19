@@ -60,10 +60,10 @@ public class RobotContainer {
 
   /** T3 Pro 可在 XInput / DS4 间切换；布局选择持久化，重启用上次的布局。 */
   private void configureControllerLayout() {
-    m_controllerLayoutChooser.setDefaultOption("Xbox", ControllerLayout.XBOX);
-    m_controllerLayoutChooser.addOption("PS4", ControllerLayout.PS4);
+    m_controllerLayoutChooser.setDefaultOption("XInput", ControllerLayout.XBOX);
+    m_controllerLayoutChooser.addOption("DS4", ControllerLayout.PS4);
     SmartDashboard.putData("Controller Layout", m_controllerLayoutChooser);
-    m_controllerLayoutSelectionEntry.setDefaultString("Xbox");
+    m_controllerLayoutSelectionEntry.setDefaultString("XInput");
     m_controllerLayoutSelectionEntry.setPersistent();
   }
 
