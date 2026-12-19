@@ -113,8 +113,8 @@ public final class Constants {
     private Dumper() {}
 
     // ---- CAN ID ----
-    public static final int kIntakeId = 3;
-    public static final int kFeedLeaderId = 4;
+    public static final int kIntakeId = 4;
+    public static final int kFeedLeaderId = 3;
     public static final int kFeedFollowerId = 5;
     public static final int kShooterId = 6;
 

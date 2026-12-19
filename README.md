@@ -96,7 +96,7 @@ kLeftInverted / kRightInverted    // 推摇杆前进却后退 -> 反过来
 kInvertTurn                      // 左右转反了 -> true（自动的转向也跟着镜像）
 
 // Constants.Dumper
-kIntakeId / kFeedLeaderId / kFeedFollowerId / kShooterId
+kIntakeId / kFeedLeaderId / kFeedFollowerId / kShooterId  // 当前为 4 / 3 / 5 / 6
 kIntakeInverted / kFeedLeaderInverted / kShooterInverted  // 当前 shooter = true
 kFeedFollowerOpposed              // 两颗 feed 同向 -> false（当前）；镜像安装才用 true
 kShooterGearRatio                 // 电机转 N 圈 roller 转 1 圈就填 N；留 1.0 也能用，见下面的说明
