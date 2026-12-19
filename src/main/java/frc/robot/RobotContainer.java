@@ -1,9 +1,12 @@
 package frc.robot;
 
+import edu.wpi.first.networktables.NetworkTableEntry;
+import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.wpilibj.smartdashboard.SendableChooser;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
+import edu.wpi.first.wpilibj2.command.button.CommandPS4Controller;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.button.Trigger;
 import frc.robot.auto.PathRecorder;
@@ -11,6 +14,7 @@ import frc.robot.commands.AutoRoutines;
 import frc.robot.dashboard.DebugDashboard;
 import frc.robot.subsystems.DriveSubsystem;
 import frc.robot.subsystems.DumperSubsystem;
+import java.util.function.BooleanSupplier;
 
 /**
  * 装配所有子系统 + 绑定按键。
@@ -30,60 +34,105 @@ public class RobotContainer {
   /** 只负责往 Elastic 发数据，没有命令，不需要接线。 */
   private final DebugDashboard m_dashboard = new DebugDashboard(m_drive, m_dumper, m_recorder);
 
-  private final CommandXboxController m_driver = new CommandXboxController(0);
+  private enum ControllerLayout {
+    XBOX,
+    PS4
+  }
+
+  private static final double kTriggerThreshold = 0.5;
+
+  private final CommandXboxController m_xbox = new CommandXboxController(0);
+  private final CommandPS4Controller m_ps4 = new CommandPS4Controller(0);
+  private final SendableChooser<ControllerLayout> m_controllerLayoutChooser =
+      new SendableChooser<>();
+  private final NetworkTableEntry m_controllerLayoutSelectionEntry =
+      NetworkTableInstance.getDefault().getEntry("/SmartDashboard/Controller Layout/selected");
 
   private final SendableChooser<Command> m_autoChooser = new SendableChooser<>();
 
   public RobotContainer() {
+    configureControllerLayout();
     configureDefaultCommands();
     configureBindings();
     configureAutoDirectionChooser();
     configureAutoChooser();
   }
 
+  /** T3 Pro 可在 XInput / DS4 间切换；布局选择持久化，重启用上次的布局。 */
+  private void configureControllerLayout() {
+    m_controllerLayoutChooser.setDefaultOption("Xbox", ControllerLayout.XBOX);
+    m_controllerLayoutChooser.addOption("PS4", ControllerLayout.PS4);
+    SmartDashboard.putData("Controller Layout", m_controllerLayoutChooser);
+    m_controllerLayoutSelectionEntry.setDefaultString("Xbox");
+    m_controllerLayoutSelectionEntry.setPersistent();
+  }
+
+  private boolean isPs4Selected() {
+    return m_controllerLayoutChooser.getSelected() == ControllerLayout.PS4;
+  }
+
+  /** 两个布局的触发器随时跟随选择器切换，非当前布局不会误触发。 */
+  static Trigger layoutTrigger(BooleanSupplier ps4Selected, Trigger xbox, Trigger ps4) {
+    return xbox.and(() -> !ps4Selected.getAsBoolean()).or(ps4.and(ps4Selected));
+  }
+
   private void configureDefaultCommands() {
     // 左摇杆 Y 前后，右摇杆 X 转向。手柄往前推是负数，所以取反。
     m_drive.setDefaultCommand(
-        m_drive.arcadeDriveCommand(() -> -m_driver.getLeftY(), () -> m_driver.getRightX()));
+        m_drive.arcadeDriveCommand(
+            () -> isPs4Selected() ? -m_ps4.getLeftY() : -m_xbox.getLeftY(),
+            () -> isPs4Selected() ? -m_ps4.getRightX() : -m_xbox.getRightX()));
   }
 
   private void configureBindings() {
-    // 发射、往回发射、吐球按住的时候收球让路；松开就自动恢复收球，不用重按 LT
-    Trigger shooting = m_driver.rightTrigger();
-    Trigger ejecting = m_driver.rightBumper();
-    Trigger unjamming = m_driver.y();
+    // 发射、往回发射、吐球按住的时候收球让路；松开就自动恢复收球，不用重按 LT / L2
+    Trigger shooting =
+        layoutTrigger(
+            this::isPs4Selected,
+            m_xbox.rightTrigger(),
+            new Trigger(() -> m_ps4.getR2Axis() > kTriggerThreshold));
+    Trigger ejecting = layoutTrigger(this::isPs4Selected, m_xbox.rightBumper(), m_ps4.R1());
+    Trigger unjamming = layoutTrigger(this::isPs4Selected, m_xbox.y(), m_ps4.triangle());
 
     // ---- 收球：按住左扳机 ----
-    intakeTrigger(m_driver.leftTrigger(), shooting, ejecting, unjamming)
+    intakeTrigger(
+            layoutTrigger(
+                this::isPs4Selected,
+                m_xbox.leftTrigger(),
+                new Trigger(() -> m_ps4.getL2Axis() > kTriggerThreshold)),
+            shooting,
+            ejecting,
+            unjamming)
         .whileTrue(m_dumper.intakeCommand());
 
     // ---- 发射：按住右扳机（先加速，到速自动送球）----
     shooting.whileTrue(m_dumper.shootCommand());
 
-    // ---- 预起速：按一下 X 开启，再按一下关闭（B 键也能一起停）----
-    m_driver.x().onTrue(m_dumper.togglePreSpinCommand());
+    // ---- 预起速：按一下 X / Square 开启，再按一下关闭（B / Circle 也能一起停）----
+    layoutTrigger(this::isPs4Selected, m_xbox.x(), m_ps4.square())
+        .onTrue(m_dumper.togglePreSpinCommand());
 
     // ---- 往回发射：按住右肩键（飞轮 kEjectRps，同样等到速才送球）----
     ejecting.whileTrue(m_dumper.ejectCommand());
 
     // ---- 换头：按一下左肩键，驾驶方向翻转（再按一下翻回来）----
-    m_driver.leftBumper().onTrue(m_drive.toggleDriveDirectionCommand());
+    layoutTrigger(this::isPs4Selected, m_xbox.leftBumper(), m_ps4.L1())
+        .onTrue(m_drive.toggleDriveDirectionCommand());
 
-    // ---- 吐球：按住 Y，intake + feed 反转；松手后停 intake + feed，预起速不变 ----
+    // ---- 吐球：按住 Y / Triangle，intake + feed 反转；松手后停 intake + feed，预起速不变 ----
     unjamming.whileTrue(m_dumper.unjamCommand());
 
     // ---- 一键全停 ----
-    m_driver.b().onTrue(m_dumper.stopCommand());
+    layoutTrigger(this::isPs4Selected, m_xbox.b(), m_ps4.circle()).onTrue(m_dumper.stopCommand());
 
     // ---- 录路径：十字键 ←/↑/→ 选第 1/2/3 条自动；↓ 开始/结束录制 ----
-    m_driver.povLeft().onTrue(Commands.runOnce(() -> m_recorder.selectSlot(1)));
-    m_driver.povUp().onTrue(Commands.runOnce(() -> m_recorder.selectSlot(2)));
-    m_driver.povRight().onTrue(Commands.runOnce(() -> m_recorder.selectSlot(3)));
-    m_driver.povDown().onTrue(Commands.runOnce(m_recorder::toggle));
+    m_xbox.povLeft().onTrue(Commands.runOnce(() -> m_recorder.selectSlot(1)));
+    m_xbox.povUp().onTrue(Commands.runOnce(() -> m_recorder.selectSlot(2)));
+    m_xbox.povRight().onTrue(Commands.runOnce(() -> m_recorder.selectSlot(3)));
+    m_xbox.povDown().onTrue(Commands.runOnce(m_recorder::toggle));
 
-    // ---- 备用：用 A 键做半自动"收球 -> 停"。调试期间很好用。 ----
-    m_driver
-        .a()
+    // ---- 备用：用 A / Cross 做半自动"收球 -> 停"。调试期间很好用。 ----
+    layoutTrigger(this::isPs4Selected, m_xbox.a(), m_ps4.cross())
         .onTrue(
             Commands.sequence(
                 Commands.runOnce(m_dumper::startIntake, m_dumper),
@@ -92,7 +141,7 @@ public class RobotContainer {
   }
 
   /**
-   * 收球的触发条件：按住 LT，并且没在发射 / 往回发射 / 吐球。
+   * 收球的触发条件：按住 LT / L2，并且没在发射 / 往回发射 / 吐球。
    *
    * <p>收球给那三个按键让路：它们一松开、条件重新成立，收球就自动恢复，不用重按 LT；
    * 发射按住时按下 LT 也不会插进来打断发射。这层让路关系由 {@code RobotContainerTest} 覆盖。
