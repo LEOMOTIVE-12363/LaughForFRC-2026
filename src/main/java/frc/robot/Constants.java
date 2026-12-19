@@ -130,7 +130,7 @@ public final class Constants {
      */
     public static final boolean kFeedFollowerOpposed = false;
 
-    public static final boolean kShooterInverted = false;
+    public static final boolean kShooterInverted = true;
 
     // ---- 开环输出（0~1）----
     /** 收球时 intake roller 的出力。 */
