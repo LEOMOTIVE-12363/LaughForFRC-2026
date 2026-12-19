@@ -122,11 +122,14 @@ public class DumperSubsystem extends SubsystemBase {
 
   private void configureFeed() {
     var config = baseConfig(Constants.Dumper.kFeedLeaderInverted, NeutralModeValue.Brake);
+    // 用户要求关闭两颗 feed 的限流；intake 与 shooter 的限流不受影响。
+    config.CurrentLimits.StatorCurrentLimitEnable = false;
+    config.CurrentLimits.SupplyCurrentLimitEnable = false;
     m_feedLeader.getConfigurator().apply(config);
 
     // follower 的方向完全由 MotorAlignmentValue 决定，所以这里故意保持 inverted = false，
     // 避免"反转 + Opposed"叠成两倍反转。
-    m_feedFollower.getConfigurator().apply(baseConfig(false, NeutralModeValue.Brake));
+    m_feedFollower.getConfigurator().apply(config);
 
     m_feedLeader.getVelocity().setUpdateFrequency(20);
   }
