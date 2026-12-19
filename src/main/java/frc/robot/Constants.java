@@ -128,7 +128,7 @@ public final class Constants {
      * <p>镜像装 -> true（跟随电机反向）；同向同轴 -> false。
      * 判断方法：手动给两颗电机 +0.1 输出，看是否把球往同一个方向送。
      */
-    public static final boolean kFeedFollowerOpposed = true;
+    public static final boolean kFeedFollowerOpposed = false;
 
     public static final boolean kShooterInverted = false;
 

@@ -95,7 +95,7 @@ kInvertTurn                      // 左右转反了 -> true（自动的转向也
 // Constants.Dumper
 kIntakeId / kFeedLeaderId / kFeedFollowerId / kShooterId
 kIntakeInverted / kFeedLeaderInverted / kShooterInverted
-kFeedFollowerOpposed              // 两颗 feed 镜像安装 -> true
+kFeedFollowerOpposed              // 两颗 feed 同向 -> false（当前）；镜像安装才用 true
 kShooterGearRatio                 // 电机转 N 圈 roller 转 1 圈就填 N；留 1.0 也能用，见下面的说明
 kShooterRps                       // 正常发射，打靶定出来的目标转速
 
