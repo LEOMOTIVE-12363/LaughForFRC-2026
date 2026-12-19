@@ -1,4 +1,4 @@
-# LaughForFRC-2026 · FRC 12363 LEOMOTIVE
+# LaughForFRC-2026 · FRC 6303 LEOMOTIVE
 
 FRC 手动代码：六轮差速 + Dumper（收球 / 发射）。Java + WPILib 2026 命令式框架 + Phoenix 6（底盘 Kraken X60、机构 Kraken X44，均为 TalonFX）。
 
