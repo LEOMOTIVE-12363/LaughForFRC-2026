@@ -1,5 +1,6 @@
 package frc.robot.subsystems;
 
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.DutyCycleOut;
 import com.ctre.phoenix6.controls.Follower;
@@ -11,6 +12,7 @@ import com.ctre.phoenix6.signals.NeutralModeValue;
 import edu.wpi.first.networktables.BooleanPublisher;
 import edu.wpi.first.networktables.DoublePublisher;
 import edu.wpi.first.networktables.NetworkTableInstance;
+import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
@@ -88,6 +90,42 @@ public class DumperSubsystem extends SubsystemBase {
   private final BooleanPublisher m_preSpinPub =
       NetworkTableInstance.getDefault().getBooleanTopic("/Dumper/PreSpin").publish();
 
+  // 电机故障诊断：请求 duty / 电压 / 电流 / CAN 连接（判别表见 README 第 8 节）
+  private final DoublePublisher m_feedDutyPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Dumper/FeedDuty").publish();
+  private final DoublePublisher m_feedLeaderVoltagePub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Dumper/FeedLeaderVoltage").publish();
+  private final DoublePublisher m_feedFollowerVoltagePub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Dumper/FeedFollowerVoltage").publish();
+  private final DoublePublisher m_feedLeaderSupplyPub =
+      NetworkTableInstance.getDefault()
+          .getDoubleTopic("/Dumper/FeedLeaderSupplyCurrent")
+          .publish();
+  private final DoublePublisher m_feedFollowerSupplyPub =
+      NetworkTableInstance.getDefault()
+          .getDoubleTopic("/Dumper/FeedFollowerSupplyCurrent")
+          .publish();
+  private final DoublePublisher m_feedLeaderStatorPub =
+      NetworkTableInstance.getDefault()
+          .getDoubleTopic("/Dumper/FeedLeaderStatorCurrent")
+          .publish();
+  private final DoublePublisher m_feedFollowerStatorPub =
+      NetworkTableInstance.getDefault()
+          .getDoubleTopic("/Dumper/FeedFollowerStatorCurrent")
+          .publish();
+  private final BooleanPublisher m_feedLeaderConnectedPub =
+      NetworkTableInstance.getDefault().getBooleanTopic("/Dumper/FeedLeaderConnected").publish();
+  private final BooleanPublisher m_feedFollowerConnectedPub =
+      NetworkTableInstance.getDefault().getBooleanTopic("/Dumper/FeedFollowerConnected").publish();
+  private final DoublePublisher m_shooterVoltagePub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Dumper/ShooterVoltage").publish();
+  private final DoublePublisher m_shooterSupplyPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Dumper/ShooterSupplyCurrent").publish();
+  private final DoublePublisher m_shooterStatorPub =
+      NetworkTableInstance.getDefault().getDoubleTopic("/Dumper/ShooterStatorCurrent").publish();
+  private final BooleanPublisher m_shooterConnectedPub =
+      NetworkTableInstance.getDefault().getBooleanTopic("/Dumper/ShooterConnected").publish();
+
   public DumperSubsystem() {
     configureIntake();
     configureFeed();
@@ -113,9 +151,11 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   private void configureIntake() {
-    m_intake
-        .getConfigurator()
-        .apply(baseConfig(Constants.Dumper.kIntakeInverted, NeutralModeValue.Brake));
+    checkConfig(
+        "DumperSubsystem intake 电机 (CAN " + Constants.Dumper.kIntakeId + ")",
+        m_intake
+            .getConfigurator()
+            .apply(baseConfig(Constants.Dumper.kIntakeInverted, NeutralModeValue.Brake)));
     // 仪表盘要显示实时转速，默认 4 Hz 太卡
     m_intake.getVelocity().setUpdateFrequency(20);
   }
@@ -125,13 +165,23 @@ public class DumperSubsystem extends SubsystemBase {
     // 用户要求关闭两颗 feed 的限流；intake 与 shooter 的限流不受影响。
     config.CurrentLimits.StatorCurrentLimitEnable = false;
     config.CurrentLimits.SupplyCurrentLimitEnable = false;
-    m_feedLeader.getConfigurator().apply(config);
+    checkConfig(
+        "DumperSubsystem feed 主电机 (CAN " + Constants.Dumper.kFeedLeaderId + ")",
+        m_feedLeader.getConfigurator().apply(config));
 
     // follower 的方向完全由 MotorAlignmentValue 决定，所以这里故意保持 inverted = false，
     // 避免"反转 + Opposed"叠成两倍反转。
-    m_feedFollower.getConfigurator().apply(config);
+    checkConfig(
+        "DumperSubsystem feed 从电机 (CAN " + Constants.Dumper.kFeedFollowerId + ")",
+        m_feedFollower.getConfigurator().apply(config));
 
     m_feedLeader.getVelocity().setUpdateFrequency(20);
+
+    // 电流信号默认 4Hz，诊断太迟钝，提到 20Hz（电压默认 100Hz，不用动）
+    m_feedLeader.getSupplyCurrent().setUpdateFrequency(20);
+    m_feedLeader.getStatorCurrent().setUpdateFrequency(20);
+    m_feedFollower.getSupplyCurrent().setUpdateFrequency(20);
+    m_feedFollower.getStatorCurrent().setUpdateFrequency(20);
   }
 
   private void configureShooter() {
@@ -158,10 +208,23 @@ public class DumperSubsystem extends SubsystemBase {
     config.CurrentLimits.SupplyCurrentLimit = Constants.Dumper.kShooterSupplyLimit;
     config.CurrentLimits.SupplyCurrentLimitEnable = true;
 
-    m_shooter.getConfigurator().apply(config);
+    checkConfig(
+        "DumperSubsystem 发射轮电机 (CAN " + Constants.Dumper.kShooterId + ")",
+        m_shooter.getConfigurator().apply(config));
 
     // 速度信号默认 4Hz，判断"到速"太迟钝，提到 50Hz（只是 CAN 负担，可控）
     m_shooter.getVelocity().setUpdateFrequency(50);
+
+    // 电流信号默认 4Hz，诊断太迟钝，提到 20Hz（电压默认 100Hz，不用动）
+    m_shooter.getSupplyCurrent().setUpdateFrequency(20);
+    m_shooter.getStatorCurrent().setUpdateFrequency(20);
+  }
+
+  /** 配置下发失败时在 Driver Station 明确报出电机名称和状态码，不吞错。 */
+  private static void checkConfig(String motorName, StatusCode status) {
+    if (!status.isOK()) {
+      DriverStation.reportError(motorName + " 配置下发失败: " + status.getName(), false);
+    }
   }
 
   // ------------------------------------------------------------------
@@ -362,7 +425,31 @@ public class DumperSubsystem extends SubsystemBase {
 
   /** 固定自动发射：目标只读独立的 Auto Shooter Target Speed。 */
   public Command autoShootCommand() {
-    return shootCommand(() -> Tunables.autoShooterRps).withName("AutoShoot");
+    return shootCommand(() -> Tunables.autoShooterRps)
+        .beforeStarting(this::warnIfAutoShooterTargetZero)
+        .withName("AutoShoot");
+  }
+
+  /**
+   * 自动发射目标转速 <= 0 时，命令启动那一刻报一次警告：shooter 和 feed 都不会有输出。
+   *
+   * <p>挂在 {@code beforeStarting} 上，一次调度只报一次，不随周期重复刷屏；
+   * 也不改用户填的设定值，想打出球就把 Elastic 的 Auto Shooter Target Speed 填成正数。
+   */
+  private void warnIfAutoShooterTargetZero() {
+    if (autoShooterTargetNeedsWarning(Tunables.autoShooterRps)) {
+      DriverStation.reportWarning(
+          "Auto Shoot 目标转速 "
+              + Tunables.autoShooterRps
+              + " rps（<= 0）：shooter 与 feed 都不会有输出，这发自动发射不会送球。"
+              + "请到 Elastic 的 Auto Shooter Target Speed 里填一个正转速。",
+          false);
+    }
+  }
+
+  /** 纯判断：自动发射目标 <= 0 时启动要报警告。抽出来是为了能单测。 */
+  static boolean autoShooterTargetNeedsWarning(double targetRps) {
+    return targetRps <= 0;
   }
 
   /** 按住：加速 -> 到速后送球发射。松手后若预起速仍开着，飞轮继续空转。 */
@@ -419,5 +506,19 @@ public class DumperSubsystem extends SubsystemBase {
     m_targetPub.set(m_targetRps);
     m_atSpeedPub.set(isShooterAtSpeed());
     m_preSpinPub.set(m_preSpin);
+
+    m_feedDutyPub.set(m_lastFeedDuty);
+    m_feedLeaderVoltagePub.set(m_feedLeader.getMotorVoltage().getValueAsDouble());
+    m_feedFollowerVoltagePub.set(m_feedFollower.getMotorVoltage().getValueAsDouble());
+    m_feedLeaderSupplyPub.set(m_feedLeader.getSupplyCurrent().getValueAsDouble());
+    m_feedFollowerSupplyPub.set(m_feedFollower.getSupplyCurrent().getValueAsDouble());
+    m_feedLeaderStatorPub.set(m_feedLeader.getStatorCurrent().getValueAsDouble());
+    m_feedFollowerStatorPub.set(m_feedFollower.getStatorCurrent().getValueAsDouble());
+    m_feedLeaderConnectedPub.set(m_feedLeader.isConnected());
+    m_feedFollowerConnectedPub.set(m_feedFollower.isConnected());
+    m_shooterVoltagePub.set(m_shooter.getMotorVoltage().getValueAsDouble());
+    m_shooterSupplyPub.set(m_shooter.getSupplyCurrent().getValueAsDouble());
+    m_shooterStatorPub.set(m_shooter.getStatorCurrent().getValueAsDouble());
+    m_shooterConnectedPub.set(m_shooter.isConnected());
   }
 }

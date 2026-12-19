@@ -2,10 +2,12 @@ package frc.robot;
 
 import edu.wpi.first.networktables.NetworkTableEntry;
 import edu.wpi.first.networktables.NetworkTableInstance;
+import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.smartdashboard.SendableChooser;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
+import edu.wpi.first.wpilibj2.command.Subsystem;
 import edu.wpi.first.wpilibj2.command.button.CommandPS4Controller;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.button.Trigger;
@@ -76,12 +78,39 @@ public class RobotContainer {
     return xbox.and(() -> !ps4Selected.getAsBoolean()).or(ps4.and(ps4Selected));
   }
 
+  /**
+   * 默认驾驶命令：只有 teleop 才写手柄驾驶输出，其他模式（自动、disabled 等）每周期停底盘。
+   *
+   * <p>堵住自动阶段默认驾驶命令泄漏手柄输入的洞；自动命令占用底盘时默认命令照常被打断，
+   * 不受影响。ignoringDisable(true) 保证 disabled 时命令照常执行——此时只会走停底盘分支。
+   * 生产与测试复用这一个工厂，测试里的调度语义就是生产语义。
+   */
+  static Command teleopOnlyDriveCommand(
+      BooleanSupplier teleopActive, Runnable drive, Runnable stop, Subsystem driveSubsystem) {
+    return Commands.run(
+            () -> {
+              if (teleopActive.getAsBoolean()) {
+                drive.run();
+              } else {
+                stop.run();
+              }
+            },
+            driveSubsystem)
+        .ignoringDisable(true);
+  }
+
   private void configureDefaultCommands() {
     // 左摇杆 Y 前后，右摇杆 X 转向。手柄往前推是负数，所以取反。
+    // 默认驾驶只在 teleop 写非零输出；其他模式每周期停底盘（自动命令占用底盘时不受影响）。
     m_drive.setDefaultCommand(
-        m_drive.arcadeDriveCommand(
-            () -> isPs4Selected() ? -m_ps4.getLeftY() : -m_xbox.getLeftY(),
-            () -> isPs4Selected() ? -m_ps4.getRightX() : -m_xbox.getRightX()));
+        teleopOnlyDriveCommand(
+            DriverStation::isTeleopEnabled,
+            () ->
+                m_drive.arcadeDrive(
+                    isPs4Selected() ? -m_ps4.getLeftY() : -m_xbox.getLeftY(),
+                    isPs4Selected() ? -m_ps4.getRightX() : -m_xbox.getRightX()),
+            m_drive::stop,
+            m_drive));
   }
 
   private void configureBindings() {
