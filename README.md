@@ -55,20 +55,22 @@ E-Stop / A-Stop、反卡球、自动程序、方向、距离和手动 / 自动�
 | 操作 | XInput | DS4 | 行为 |
 |---|---|---|---|
 | 驾驶 | 左摇杆 Y / 右摇杆 X | 同左 | 前后 / 转向，带死区 + 平方输入 |
-| 收球 | 按住 **LT** | **L2** | intake 全速 + feed 低速辅助吸入；发射 / 往回发射 / 吐球按住时让路，松开自动恢复 |
+| 收球 | 按住 **LT** | **L2** | **只转 intake**（出力按面板 IntakeDuty），feed 保持停止；发射 / 往回发射 / 吐球按住时让路，松开自动恢复 |
 | 发射 | 按住 **RT** | **R2** | 主 roller 闭环加速 → **到速后** feed 才送球 |
 | 预起速 | 按一下 **X** | **Square** | 切换开关：开启后飞轮保持空转，再按一次关闭 |
 | 往回发射 | 按住 **RB** | **R1** | 飞轮用 `kEjectRps`，**到速后** feed 才送球 |
 | 换头 | 按一下 **LB** | **L1** | 驾驶方向翻转（前后 + 转向同时镜像），再按一下翻回来 |
 | 吐球 | 按住 **Y** | **Triangle** | intake + feed 同时反转；松手后停 intake + feed，预起速不变 |
-| 全停 | **B** | **Circle** | 所有机构停（同时关掉预起速） |
+| 应急全停 | **B** | **Circle** | 立即停底盘和全部机构并锁存为软件 E-Stop（同时关掉预起速）；按第 8 节的顺序复位前不会恢复输出 |
 | 选自动 | **十字键 ← / ↑ / →** | 同左 | 选第 1 / 2 / 3 条自动（`/Recorder/Slot` 看当前槽位） |
 | 录制 | 按一下 **↓** | 同左 | 开始 / 停止录制，整段存到当前这条 |
 | 调试收球 | **A** | **Cross** | 收 0.4 秒后自动停（一个人也能测） |
 
 **预起速和发射的配合**：X / Square 开启后，按 RT / R2 打完一发松手，飞轮会
 **回落到怠速 `kPreSpinRps`**（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；
-只有按 X / Square 或 B / Circle 才会真正停下来（Y / Triangle 吐球不影响预起速）。
+再按一次 X / Square 会真正停下来；B / Circle 则触发锁存式应急全停（Y / Triangle 吐球不影响预起速）。
+怠速运行时在面板改 `IdleRps` 会立刻跟随新目标；正在发射或往回发射时按 X 不会掐断当前这一发，
+松手后才按最新的预起速开关决定回到怠速还是停转。B / Circle 是应急全停，会立即结束当前发射。
 想让预起速直接保持发射转速，把 `kPreSpinRps` 设成和 `kShooterRps` 一样。
 
 **反卡球（Elastic 上的 Anti-Jam 开关，默认关）**：关着时就是上面的时序——第一次到速后 feed 一直送球，
@@ -96,7 +98,7 @@ kLeftInverted / kRightInverted    // 推摇杆前进却后退 -> 反过来
 kInvertTurn                      // 左右转反了 -> true（自动的转向也跟着镜像）
 
 // Constants.Dumper
-kIntakeId / kFeedLeaderId / kFeedFollowerId / kShooterId  // 当前为 4 / 3 / 5 / 6
+kIntakeId / kFeedLeaderId / kFeedFollowerId / kShooterId  // 当前为 3 / 4 / 5 / 6
 kIntakeInverted / kFeedLeaderInverted / kShooterInverted  // 当前 shooter = true
 kFeedFollowerOpposed              // 两颗 feed 同向 -> false（当前）；镜像安装才用 true
 kShooterGearRatio                 // 电机转 N 圈 roller 转 1 圈就填 N；留 1.0 也能用，见下面的说明
@@ -303,7 +305,10 @@ public Command myAuto() {
 
 两份都没有、读不出来、或者文件里一帧都没有时，Driver Station 会报一条警告，回放命令直接结束、机器人不动。
 
-CSV 每行 6 列：`t,left,right,intake,feed,shooter`。
+CSV 每行 6 列：`t,left,right,intake,feed,shooter`。读盘按不可信输入处理：坏行、NaN / 无穷大、
+超出 `[-1, 1]` 的底盘或机构占空比、不在 `0 ~ kShooterMaxRps` 的飞轮目标、负时间或倒流 / 重复的
+时间戳都会整行跳过；时间从首个有效帧归零。旧格式缺的列仍按 0 处理，合法的负占空比（吐球反转）
+照常回放。
 
 仿真是桌面环境，录制文件会落在项目根目录，方便你在没有机器人时先把流程跑通。
 注意本仓库的 `build.gradle` 目前是 `includeDesktopSupport = false`，Gradle 里**没有**
@@ -408,7 +413,8 @@ error（带电机名和状态码）；`Shoot Only` / `Drive + Shoot` 启动时�
 > 不然下次开机就没了。自动程序与方向两个下拉框重启后分别回 `None` 和 `Backward`；`T3 Pro Layout` 选择会保留。
 >
 > 面板上填进去的 NaN / 无穷大会被忽略（沿用上一个值）；飞轮转速会被夹到 0 ~ 120，
-> 自动距离会被夹到 0 ~ 1.8（夹过的值写回面板，滑条跟着弹回），两个 duty 限制在 0 ~ 1。
+> 自动距离会被夹到 0 ~ 1.8，两个 duty 限制在 0 ~ 1；这些被夹过的值都会写回面板，
+> 数字框 / 滑条会显示机器人实际采用的值。
 >
 > 两件事容易踩：持久化的值**优先于代码**，改了 `Constants.kShooterRps` 不会生效，想回到代码里的
 > 默认值就把滑条拖回去；值变化后 NetworkTables 大约 1 秒才存盘，改完立刻断电会丢这次改动。
@@ -453,6 +459,11 @@ error（带电机名和状态码）；`Shoot Only` / `Drive + Shoot` 启动时�
 这次自动重新启动；下一次自动开始时读取当前按钮状态。这两个按钮通过程序取消命令并写零输出，
 不改变 roboRIO 的硬件使能状态。
 
+手柄 **B / Circle** 与 Elastic 的 **E-Stop** 共用同一个锁存：按下当拍先停底盘、停全部机构并清掉
+预起速，同时把软件 E-Stop 置为 true，调度器随后取消默认驾驶、发射、收球、吐球及回放等所有命令；
+松手不会自动恢复。复位同样必须 **Disable → 在 Elastic 把 E-Stop 切回 false → Enable**。
+这是软件停止，不替代硬件急停按钮、主断路器和物理安全流程。
+
 **手动与自动转速分开**：`Shooter Target Speed` 只改手动 RT 发射及录制时录下的动作；
 `Auto Shooter Target Speed` 只改 `Shoot Only` 和 `Drive + Shoot`。两套设置都持久化，重启后保留。
 数字输入后点提交；转速为 0 时飞轮停、feed 不转。自动距离与方向同时用于 `Drive + Shoot` 和
@@ -493,7 +504,7 @@ error（带电机名和状态码）；`Shoot Only` / `Drive + Shoot` 启动时�
 - **没有限位开关**：靠电流限制保护，如果机构有硬限位，建议加 `DigitalInput`。
 - **反卡球是被动的**：Elastic 上的 Anti-Jam 只按时序避让（到速前 feed 反转、上过速后掉速停喂），
   要人去开；球已经卡死了还是按 Y。进阶可以用 `getStatorCurrent()` 判断堵转，自动反转 200ms。
-- **反卡球的反转出力没上车调过**：`kAntiJamFeedDuty = -0.25` 是照 `kFeedAssistDuty` 的量级取的。
+- **反卡球的反转出力没上车调过**：`kAntiJamFeedDuty = -0.25` 是较轻的反转量级估值，没有实车依据。
   退不动球（等于没开）或者退得太猛把球退出仓，都要实车调。
 - **没有里程计/陀螺仪**：自动走的是"相对距离"，几米内够用；距离长了会累积偏差。
   要做直线纠偏和全向定位，加 Pigeon 2 + `DifferentialDriveOdometry`。
@@ -510,8 +521,9 @@ error（带电机名和状态码）；`Shoot Only` / `Drive + Shoot` 启动时�
 - 电流限制先用保守值（底盘 70A 定子 / 45A 供电；X44 的飞轮 50A/30A、intake 40A/25A），
   频繁顶 120A 主断路器再往上加。
 - 两颗 feed 的 Stator / Supply 限流均关闭；intake、shooter 和底盘的限流配置不变。
-- 任何 `stopAll()` 只停机构，**不停底盘**——底盘由摇杆控制，这是有意的：
-  比赛中不要让一个按键把车锁死。
+- `DumperSubsystem.stopAll()` 只负责把 Dumper 全部机构停掉；手柄 **B / Circle** 的应急全停绑定在
+  `RobotContainer`，会同时停底盘和机构，并锁存到软件 E-Stop。必须按第 8 节的
+  **Disable → 在 Elastic 清除 E-Stop → Enable** 才恢复；软件停止不等同于硬件急停。
 
 ---
 

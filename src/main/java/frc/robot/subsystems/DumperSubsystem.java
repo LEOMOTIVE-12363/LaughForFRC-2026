@@ -26,11 +26,11 @@ import java.util.function.DoubleSupplier;
  * <p>策略：
  *
  * <ul>
- *   <li>收球：intake 转，feed 低速辅助把球吞进去
+ *   <li>收球：只转 intake，feed 保持停止
  *   <li>发射：主 roller 先闭环加速到目标转速，<b>到速之后</b>才让 feed 送球
  *   <li>往回发射：同一个出口，换成 {@code kEjectRps} 的低转速，同样等到速才送球
  *   <li>反卡球：Elastic 上的开关，打开后到速前 feed 反转、掉速时停喂（见 {@link FeedGate}）
- *   <li>反转：卡球时一键全部反转
+ *   <li>吐球：按住时只把 intake 和 feed 一起反转，飞轮与预起速不受影响
  * </ul>
  *
  * <p>主 roller 用 TalonFX 板载速度环（{@link VelocityVoltage}），而不是在 roboRIO 上
@@ -79,6 +79,14 @@ public class DumperSubsystem extends SubsystemBase {
 
   /** 预起速开关：X 键切换，开启后飞轮保持空转，随时可以喂球。 */
   private boolean m_preSpin = false;
+
+  /**
+   * 是否正有发射 / 往回发射命令接管飞轮。
+   *
+   * <p>与 {@link #m_feedGate} 的"到速锁存"不同：起转阶段还没有锁存，但飞轮已经归发射命令管。
+   * X 在这时只记录预起速意愿，不把正在起转 / 喷球的飞轮掐掉；B 的应急全停会直接取消发射命令。
+   */
+  private boolean m_shotActive = false;
 
   // 遥测：在 Elastic / AdvantageScope 里直接看数据，比猜快得多
   private final DoublePublisher m_rpsPub =
@@ -170,10 +178,14 @@ public class DumperSubsystem extends SubsystemBase {
         m_feedLeader.getConfigurator().apply(config));
 
     // follower 的方向完全由 MotorAlignmentValue 决定，所以这里故意保持 inverted = false，
-    // 避免"反转 + Opposed"叠成两倍反转。
+    // 避免"反转 + Opposed"叠成两倍反转。不能复用 leader 的配置对象：kFeedLeaderInverted
+    // 一改成 true，follower 就会被错误地一起反转。
+    var followerConfig = baseConfig(false, NeutralModeValue.Brake);
+    followerConfig.CurrentLimits.StatorCurrentLimitEnable = false;
+    followerConfig.CurrentLimits.SupplyCurrentLimitEnable = false;
     checkConfig(
         "DumperSubsystem feed 从电机 (CAN " + Constants.Dumper.kFeedFollowerId + ")",
-        m_feedFollower.getConfigurator().apply(config));
+        m_feedFollower.getConfigurator().apply(followerConfig));
 
     m_feedLeader.getVelocity().setUpdateFrequency(20);
 
@@ -256,7 +268,8 @@ public class DumperSubsystem extends SubsystemBase {
 
   public void startIntake() {
     setIntake(Tunables.intakeDuty);
-    setFeed(Constants.Dumper.kFeedAssistDuty);
+    // 收球只转 intake；feed 只在发射到速或吐球反转时工作。
+    setFeed(0.0);
   }
 
   public void stopIntake() {
@@ -270,8 +283,27 @@ public class DumperSubsystem extends SubsystemBase {
 
   /** 只加速，不送球。用于赛前预转、或听到球在仓里想先"上膛"。 */
   public void beginSpinUp() {
-    m_targetRps = Tunables.preSpinRps;
-    m_shooter.setControl(m_shooterVelocity.withVelocity(m_targetRps));
+    commandShooter(Tunables.preSpinRps);
+  }
+
+  /**
+   * 把非有限值、0 和负目标一律当作真正停机；正目标才交给板载速度环。
+   *
+   * <p>目标为 0 时不能下发 {@code VelocityVoltage(0)}：那仍是一条"把转速拉到 0"的闭环请求，
+   * 在 Coast 模式下也会对还在旋转的飞轮施加制动电压。停机统一用 0 占空比。
+   */
+  private void commandShooter(double targetRps) {
+    m_targetRps = sanitizeShooterTargetRps(targetRps);
+    if (m_targetRps > 0.0) {
+      m_shooter.setControl(m_shooterVelocity.withVelocity(m_targetRps));
+    } else {
+      m_shooter.setControl(m_shooterOut.withOutput(0.0));
+    }
+  }
+
+  /** 纯函数：只允许有限的非负目标，其它值都视为停转。抽出来供单测。 */
+  static double sanitizeShooterTargetRps(double targetRps) {
+    return Double.isFinite(targetRps) && targetRps > 0.0 ? targetRps : 0.0;
   }
 
   /**
@@ -288,12 +320,11 @@ public class DumperSubsystem extends SubsystemBase {
    * 上过速之后再掉速就停喂，等飞轮回到速再接着送。
    */
   private void runShotCycle(double targetRps, double feedDuty) {
-    m_targetRps = targetRps;
-    m_shooter.setControl(m_shooterVelocity.withVelocity(targetRps));
+    commandShooter(targetRps);
 
     setFeed(
         m_feedGate.update(
-            targetRps,
+            m_targetRps,
             isShooterAtSpeed(),
             Tunables.antiJam,
             feedDuty,
@@ -313,15 +344,13 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   public boolean isShooterAtSpeed() {
-    // 0 表示"没有要求转速"，此时永远不算到速；用 != 0 而不是 > 0，
-    // 是为了以后想用负转速（反向）时不用改这里。
-    return m_targetRps != 0
+    // 0 表示"没有要求转速"，此时永远不算到速；反向目标不是有效发射目标。
+    return m_targetRps > 0
         && Math.abs(getShooterRps() - m_targetRps) <= Constants.Dumper.kShooterToleranceRps;
   }
 
   private void stopShooterOnly() {
-    m_targetRps = 0.0;
-    m_shooter.setControl(m_shooterOut.withOutput(0.0));
+    commandShooter(0.0);
   }
 
   // ------------------------------------------------------------------
@@ -336,14 +365,7 @@ public class DumperSubsystem extends SubsystemBase {
    */
   public void applyRecorded(double intakeDuty, double feedDuty, double shooterRps) {
     setIntake(intakeDuty);
-
-    m_targetRps = shooterRps;
-    if (shooterRps == 0) {
-      m_shooter.setControl(m_shooterOut.withOutput(0.0));
-    } else {
-      m_shooter.setControl(m_shooterVelocity.withVelocity(shooterRps));
-    }
-
+    commandShooter(shooterRps);
     setFeed(feedDuty);
   }
 
@@ -353,10 +375,14 @@ public class DumperSubsystem extends SubsystemBase {
 
   public void setPreSpin(boolean on) {
     m_preSpin = on;
+    // 发射 / 往回发射还在接管飞轮时只记下意愿，等它的 finallyDo 再切回怠速或停机。
+    // 只看到速锁存不够：起转还没到速时锁存仍是 false，会误把正在加速的飞轮掐掉。
+    if (m_shotActive) {
+      return;
+    }
     if (on) {
       beginSpinUp();
-    } else if (!m_feedGate.isLatched()) {
-      // 正在喂球时不要把飞轮掐掉，等松手后的 finallyDo 再处理
+    } else {
       stopShooterOnly();
     }
   }
@@ -377,9 +403,11 @@ public class DumperSubsystem extends SubsystemBase {
 
   private void beginEject() {
     m_feedGate.reset(); // 每次重新按都要重新等上速，不能沿用上一发的锁存
+    m_shotActive = true;
   }
 
   private void endEject() {
+    m_shotActive = false;
     m_feedGate.reset();
     setFeed(0.0);
     setIntake(0.0);
@@ -395,6 +423,7 @@ public class DumperSubsystem extends SubsystemBase {
   // ------------------------------------------------------------------
 
   public void stopAll() {
+    m_shotActive = false;
     m_feedGate.reset();
     m_preSpin = false;
     m_targetRps = 0.0;
@@ -455,8 +484,10 @@ public class DumperSubsystem extends SubsystemBase {
   /** 按住：加速 -> 到速后送球发射。松手后若预起速仍开着，飞轮继续空转。 */
   private Command shootCommand(DoubleSupplier targetRps) {
     return Commands.run(() -> runShotCycle(targetRps.getAsDouble(), Tunables.feedDuty), this)
+        .beforeStarting(() -> m_shotActive = true)
         .finallyDo(
             () -> {
+              m_shotActive = false;
               m_feedGate.reset();
               setFeed(0.0);
               if (m_preSpin) {
@@ -486,19 +517,24 @@ public class DumperSubsystem extends SubsystemBase {
    * 按住：反转吐球。
    *
    * <p>松手只停 intake 和 feed，飞轮和预起速保持原样——开着预起速吐完球，飞轮继续空转，
-   * 接着按 RT 就能直接打。想全部停下用 B（{@link #stopCommand()}）。
+   * 接着按 RT 就能直接打。要同时停底盘和全部机构，按 B / Circle 走机器人的软件 E-Stop。
    */
   public Command unjamCommand() {
     return Commands.startEnd(this::reverseAll, this::stopIntake, this).withName("Unjam");
   }
 
-  /** 按一下：全部停。 */
+  /** 只停 Dumper 的全部机构；不涉及底盘。手柄 B 的应急全停由 RobotContainer 另行绑定。 */
   public Command stopCommand() {
     return Commands.runOnce(this::stopAll, this).withName("StopDumper");
   }
 
   @Override
   public void periodic() {
+    // 怠速运行时实时跟随面板的 IdleRps；发射 / 往回发射接管期间不碰它们的闭环目标。
+    if (m_preSpin && !m_shotActive && m_targetRps != Tunables.preSpinRps) {
+      beginSpinUp();
+    }
+
     // 每周期重发跟随请求：follower 单独重启后会丢失控制请求，不重发它就不再跟随
     m_feedFollower.setControl(m_feedFollowerRequest);
 
