@@ -169,10 +169,8 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   private void configureFeed() {
-    var config = baseConfig(Constants.Dumper.kFeedLeaderInverted, NeutralModeValue.Brake);
-    // 用户要求关闭两颗 feed 的限流；intake 与 shooter 的限流不受影响。
-    config.CurrentLimits.StatorCurrentLimitEnable = false;
-    config.CurrentLimits.SupplyCurrentLimitEnable = false;
+    // 实车出现 feed 堵转并拖垮电池电压：恢复主从两颗 feed 各自的定子/供电限流。
+    var config = feedConfig(Constants.Dumper.kFeedLeaderInverted);
     checkConfig(
         "DumperSubsystem feed 主电机 (CAN " + Constants.Dumper.kFeedLeaderId + ")",
         m_feedLeader.getConfigurator().apply(config));
@@ -180,9 +178,7 @@ public class DumperSubsystem extends SubsystemBase {
     // follower 的方向完全由 MotorAlignmentValue 决定，所以这里故意保持 inverted = false，
     // 避免"反转 + Opposed"叠成两倍反转。不能复用 leader 的配置对象：kFeedLeaderInverted
     // 一改成 true，follower 就会被错误地一起反转。
-    var followerConfig = baseConfig(false, NeutralModeValue.Brake);
-    followerConfig.CurrentLimits.StatorCurrentLimitEnable = false;
-    followerConfig.CurrentLimits.SupplyCurrentLimitEnable = false;
+    var followerConfig = feedConfig(false);
     checkConfig(
         "DumperSubsystem feed 从电机 (CAN " + Constants.Dumper.kFeedFollowerId + ")",
         m_feedFollower.getConfigurator().apply(followerConfig));
@@ -194,6 +190,16 @@ public class DumperSubsystem extends SubsystemBase {
     m_feedLeader.getStatorCurrent().setUpdateFrequency(20);
     m_feedFollower.getSupplyCurrent().setUpdateFrequency(20);
     m_feedFollower.getStatorCurrent().setUpdateFrequency(20);
+  }
+
+  /** 两颗 feed 都套用同一组独立限流；方向由参数决定，从电机的方向仍只由 Follower 对齐决定。 */
+  private TalonFXConfiguration feedConfig(boolean inverted) {
+    var config = baseConfig(inverted, NeutralModeValue.Brake);
+    config.CurrentLimits.StatorCurrentLimit = Constants.Dumper.kFeedStatorLimit;
+    config.CurrentLimits.StatorCurrentLimitEnable = true;
+    config.CurrentLimits.SupplyCurrentLimit = Constants.Dumper.kFeedSupplyLimit;
+    config.CurrentLimits.SupplyCurrentLimitEnable = true;
+    return config;
   }
 
   private void configureShooter() {

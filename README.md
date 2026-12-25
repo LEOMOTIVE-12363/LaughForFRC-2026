@@ -69,11 +69,12 @@ E-Stop / A-Stop、反卡球、自动程序（含四套 Trench 自动）、方向
 | 调试收球 | **A** | **Cross** | 收 0.4 秒后自动停（一个人也能测） |
 
 **预起速和发射的配合**：X / Square 开启后，按 RT / R2 打完一发松手，飞轮会
-**回落到怠速 `kPreSpinRps`**（默认 30 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；
+**回落到怠速 `kPreSpinRps`**（当前 15 rps）继续空转而不是停转，下一发从怠速加速到 `kShooterRps`；
 再按一次 X / Square 会真正停下来；B / Circle 则触发锁存式应急全停（Y / Triangle 吐球不影响预起速）。
 怠速运行时在面板改 `IdleRps` 会立刻跟随新目标；正在发射或往回发射时按 X 不会掐断当前这一发，
 松手后才按最新的预起速开关决定回到怠速还是停转。B / Circle 是应急全停，会立即结束当前发射。
-想让预起速直接保持发射转速，把 `kPreSpinRps` 设成和 `kShooterRps` 一样。
+不要为了缩短起转时间把 `kPreSpinRps` 设到接近甚至高于发射目标：它必须比每一个发射目标至少低一个
+到速容差，否则预起速状态会被当成"已到速"，提前送球并可能导致 feed 堵转。
 
 **反卡球（Elastic 上的 Anti-Jam 开关，默认关）**：关着时就是上面的时序——第一次到速后 feed 一直送球，
 中途掉速也不停。打开后多两道保护：飞轮还没到速时 feed 先**反转**，把球退离正在加速的飞轮
@@ -115,6 +116,9 @@ kEjectIntakeDuty                  // eject 时 intake 出力，正常保持 0
 // 反卡球（Elastic 上的 Anti-Jam 开关）与面板转速输入
 kAntiJamFeedDuty                  // 反卡球打开、还没到速时 feed 的反转出力（负值）；没有实车依据，上车再调
 kShooterMinRps / kShooterMaxRps   // 飞轮目标转速输入的范围，越界的值会被夹回来
+kFeedDuty / kEjectFeedDuty        // 正常 / 往回发射时 feed 出力；堵转调参当前 0.70 / 0.55
+kPreSpinRps                       // 怠速必须低于各发射目标减到速容差；当前 15 rps
+kFeedStatorLimit / kFeedSupplyLimit // 每颗 feed 的独立限流；当前 50A 定子 / 25A 供电
 
 // Constants.Drive（自动要用）
 kDriveGearRatio / kWheelDiameterMeters   // 距离换算，必须标定
@@ -489,7 +493,7 @@ DebugDashboard；单位 V / A，电流按 20 Hz 更新，电压按 Phoenix 默�
 | `Connected` = false | CAN 断链：查 CAN 线、ID 冲突，或该电机没上电；输出照发，但电机不会动 |
 | 请求输出 ≠ 0 且 `Voltage` ≈ 0 | 输出没到电机：查电池 / 主断路器、使能状态和电机控制器 |
 | 请求输出 ≠ 0、`Voltage` ≈ 电池电压、机构不动 | 机械问题：堵转 / 卡球 / 传动脱开；对照电流确认 |
-| `SupplyCurrent` / `StatorCurrent` 持续顶到限流值 | 堵转或摩擦过大，查机械；两颗 feed 的限流是关的，更要盯住 |
+| `SupplyCurrent` / `StatorCurrent` 持续顶到限流值 | 堵转或摩擦过大，先查机械卡球；feed 每颗限流 50A 定子 / 25A 供电，顶住时不要继续加大出力 |
 | 电压正常但 `ShooterRps` 不涨 | 编码器 / 速度环问题（gear ratio、接线、增益） |
 
 每颗电机的 `getConfigurator().apply(...)` 都会检查状态码，失败时 Driver Station 报
@@ -626,9 +630,12 @@ error（带电机名和状态码）；`Shoot Only`、`Drive + Shoot` 和四套 `
 ## 10. 安全
 
 - 第一次上电前，**把机器人架起来**，手放急停旁边。
-- 电流限制先用保守值（底盘 70A 定子 / 45A 供电；X44 的飞轮 50A/30A、intake 40A/25A），
-  频繁顶 120A 主断路器再往上加。
-- 两颗 feed 的 Stator / Supply 限流均关闭；intake、shooter 和底盘的限流配置不变。
+- 堵转调参后的电流限制：底盘每侧 80A 定子 / 45A 供电；每颗 feed 50A 定子 / 25A 供电
+  （两颗合计最多约 50A 供电）；飞轮 50A/30A、intake 40A/25A。先查机械卡滞和电池，再小幅调限流。
+- 2026-12-25 实测 teleop 电池电压最低 7.71V、多次跌破 10V：正常 feed 出力从 0.95 降到 0.70、
+  eject feed 从 0.70 降到 0.55，并恢复两颗 feed 的独立限流；怠速从 30 降到 15 rps，避免高于
+  shooter 目标 27 rps 时提前放行。上述是上车调试起点，改完必须看 `StatorCurrent` / `SupplyCurrent`
+  和电池电压重新确认，不能把限流顶住当成正常工作状态。
 - `DumperSubsystem.stopAll()` 只负责把 Dumper 全部机构停掉；手柄 **B / Circle** 的应急全停绑定在
   `RobotContainer`，会同时停底盘和机构，并锁存到软件 E-Stop。必须按第 8 节的
   **Disable → 在 Elastic 清除 E-Stop → Enable** 才恢复；软件停止不等同于硬件急停。

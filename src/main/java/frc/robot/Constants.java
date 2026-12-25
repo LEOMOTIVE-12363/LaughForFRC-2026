@@ -29,7 +29,7 @@ public final class Constants {
    * 差速底盘直行正常时转向不会单独反；真反了一般是 {@code kLeftInverted} /
    * {@code kRightInverted} 配错，先查那两个。
    */
-  public static final boolean kInvertTurn = false;
+  public static final boolean kInvertTurn = true;
 
     // ---- 手感 ----
     /** 摇杆死区，防止松手后机器人自己爬。 */
@@ -42,8 +42,10 @@ public final class Constants {
     public static final double kMaxOutput = 1.0;
 
     // ---- 电流保护 ----
-    // 两台 Kraken 同时起步很容易把 120A 主断路器顶掉，先从保守值开始。
-    public static final double kStatorCurrentLimit = 70.0;
+    // 两台 Kraken 同时起步/六轮搓地转向很容易把 120A 主断路器顶掉。
+    // 实测 teleop 电池低至 7.71V：定子小幅提高到 80A 争取低速扭矩，供电限流保持 45A/侧不跟着上调。
+    // 若换好电池后仍频繁触顶供电限流，再按实测电流逐步调整，不能同时放开两项。
+    public static final double kStatorCurrentLimit = 80.0;
     public static final double kSupplyCurrentLimit = 45.0;
 
     // ------------------------------------------------------------------
@@ -252,10 +254,15 @@ public final class Constants {
 
     // ---- 开环输出（0~1）----
     /** 收球时 intake roller 的出力。 */
-    public static final double kIntakeDuty = 0.85;
+    public static final double kIntakeDuty = 0.6;
 
-    /** 发射时 feed 的出力。 */
-    public static final double kFeedDuty = 0.95;
+    /**
+     * 正常发射时 feed 的出力。
+     *
+     * <p>实车出现 feed 堵转：从 0.95 下调到 0.70，减小把球硬压向飞轮/出口的力量。
+     * 若出现送球无力导致飞轮空转，再以 0.05 为步进回调并盯住 feed 定子电流与温度。
+     */
+    public static final double kFeedDuty = 0.70;
 
     /** 吐球时 intake 与 feed 一起反转的出力（负值）；飞轮不参与反转。 */
     public static final double kUnjamDuty = -0.6;
@@ -267,10 +274,10 @@ public final class Constants {
     // 这一组参数独立于 kShooterRps，改这里不会影响正常打靶。
 
     /** eject 时飞轮的目标转速（rps）。自己打靶测，一般比 kShooterRps 低 10~30。 */
-    public static final double kEjectRps = 30.0;
+    public static final double kEjectRps = 20.0;
 
-    /** eject 时 feed 的出力。低转速下给太猛容易把球压住，可以从 0.8 往下试。 */
-    public static final double kEjectFeedDuty = 0.8;
+    /** eject 时 feed 的出力。同样从 0.70 下调到 0.55，避免低转速下把球压住导致堵转。 */
+    public static final double kEjectFeedDuty = 0.55;
 
     /** eject 时 intake 的出力。往回发射用不到 intake，保持 0。 */
     public static final double kEjectIntakeDuty = 0.0;
@@ -282,18 +289,19 @@ public final class Constants {
      * <p>1 rps = 60 rpm。上层四颗已经换成 <b>Kraken X44</b>，空载 7758 rpm ≈ 129 rps，
      * 所以 65 rps 约占空载的 50%，余量充足；具体值仍要场上打靶确定。
      */
-    public static final double kShooterRps = 65.0;
+    public static final double kShooterRps = 27.0;
 
     /** 固定发射自动的独立目标转速（rps），与手动发射设置分开。 */
-    public static final double kAutoShooterRps = 65.0;
+    public static final double kAutoShooterRps = 30.0;
 
     /**
      * 怠速：预起速、以及打完一发之后的空转转速（rps）。
      *
-     * <p>比正常发射低，省电、安静，也不会让球在仓里被气流推走。
-     * 如果想让 X 键直接把飞轮拉到"可发射"状态，就把它填成和 {@code kShooterRps} 一样。
+     * <p>必须明显低于正常发射和往回发射的目标（至少多出一个到速容差），否则开着预起速按发射键，
+     * 会一上来就被判定为"已到速"并立刻喂球，把球压死在低速飞轮上。本值 15 rps：
+     * 手动目标 27 rps 要上升 12 rps 才到速，往回发射目标 20 rps 也要上升 5 rps。
      */
-    public static final double kPreSpinRps = 30.0;
+    public static final double kPreSpinRps = 15.0;
 
     /** 认定"到速"的容差（rps）。 */
     public static final double kShooterToleranceRps = 3.0;
@@ -361,6 +369,11 @@ public final class Constants {
     // 如果实测不烫、不 brownout，可以每次加 5 A 往上试。
     public static final double kShooterStatorLimit = 50.0;
     public static final double kShooterSupplyLimit = 30.0;
+
+    // feed 是一对 X44 同时出力：每颗定子 50A 限扭、供电 25A；两颗合起来最多约 50A 供电电流。
+    // 这是堵转后重新启用的保护上限，不是让它带堵转硬推的目标值。
+    public static final double kFeedStatorLimit = 50.0;
+    public static final double kFeedSupplyLimit = 25.0;
 
     public static final double kIntakeStatorLimit = 40.0;
     public static final double kIntakeSupplyLimit = 25.0;
