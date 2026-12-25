@@ -10,6 +10,7 @@ src/main/java/frc/robot/
 ├── Constants.java               ★ 所有 CAN ID / 方向 / 速度 / PID 集中在这
 ├── Tunables.java                Elastic 面板可实时改的参数（四项持久化，其余重启回默认值）
 ├── auto/
+│   ├── TrenchAutoPlan.java      Trench 吸球回场自动的路线几何与瞄准角（纯逻辑，有单测）
 │   ├── RecordedPath.java        录制数据 + 存读 CSV + 插值
 │   ├── PathRecorder.java        按一下开始录、再按一下存盘
 │   ├── RecordedReplayPlayer.java 回放的决策：两条时间轴 + 等飞轮到速（有单测）
@@ -197,7 +198,7 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 **在 Elastic 里选自动**：打开布局的 `Main` 页签，在 `Auto Selector` 里选，默认是 `None`。
 比赛时只有被选中的那个会跑。`Auto Drive Direction` 可选 `Forward` / `Backward`，默认 `Backward`；
 `Auto Drive Distance (m)` 可选 0 ~ 1.8 米，步进 0.1 米。距离和方向在执行时读取，用于
-`Drive + Shoot` 和 `Drive + Intake`，不影响固定标定路线或录制回放。
+`Drive + Shoot` 和 `Drive + Intake`，不影响固定标定路线、四套 `Trench-*` 自动或录制回放。
 
 **内置的几套**：
 
@@ -206,11 +207,14 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 - `Shoot Only` —— 原地以自动专用转速发射
 - `Drive + Shoot` —— 预起速 + 按选定方向和距离行驶 + 以自动专用转速发射
 - `Drive + Intake` —— 按选定方向和距离边走边吸（演示 `raceWith` 并行）
+- `Trench-Bump Left` / `Trench-Bump Right` —— 外侧 Trench 出去吸球，从同侧 Bump 开回来再射 Hub
+- `Trench-Trench Left` / `Trench-Trench Right` —— 外侧 Trench 出去吸球，从同侧 Trench 穿回来再射 Hub
 
 自动发射转速由 `Auto Shooter Target Speed (RPS)` 独立设置，默认 65 rps；手动 `NormalRps`
-不再影响这两套固定自动。带发射的两套共用发射时间窗 `kShotWindowSec`
-（`AutoRoutines.java`，默认 2 秒）：发射命令自己不会结束，窗口一到就停。
-球还没出去就停了就加长，球出去了还在空转就缩短。
+不影响自动发射。带发射的各套自动（`Shoot Only`、`Drive + Shoot`、四套 `Trench-*`）共用发射时间窗
+`kShotWindowSec`（`AutoRoutines.java`，默认 2 秒）：发射命令自己不会结束，窗口一到就停。
+球还没出去就停了就加长，球出去了还在空转就缩短。`Drive + Shoot` 和四套 `Trench-*` 还会从发车起
+打开预起速（怠速 `preSpinRps`），发射前 feed 由同一套 `FeedGate` 到速逻辑控制，Elastic 的 Anti-Jam 开关同样生效。
 
 **底盘在自动里的行为**：手柄驾驶是底盘的默认命令，只在 teleop 输出。自动选 `None` 或
 `Shoot Only` 时、以及自动结束后，底盘保持停止，不读摇杆、不会自己乱跑
@@ -222,6 +226,100 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 最大含保险杠车长按 `55 + 2×4 = 63 in` 计。贴着 Hub 背面沿无 Tower 路线倒退时，车轮位移
 几何上界为 `(135.1 − 63) × 0.0254 = 1.83134 m`，面板向下取 1.8 m。这是缺少实车车长时
 按最大合法车长得到的保守上限；实车距离仍要标定并低速验证。
+
+### Trench 吸球 + 回场发射自动（Trench-Bump / Trench-Trench，左右可选）
+
+在 Elastic `Auto Selector` 里直接选这四个选项之一（不需要改布局、不用额外下拉框）：
+
+| 选项名 | 出发路线 | 中间吸球 | 回联盟区路线 | 最后发射 |
+|---|---|---|---|---|
+| `Trench-Bump Left` | 左外侧 Trench | 朝场心边开边吸 | 同侧 Bump（翻越坡道） | 过起始线后 shooter 对准 Hub |
+| `Trench-Bump Right` | 右外侧 Trench | 朝场心边开边吸（镜像） | 同侧 Bump（翻越坡道） | 同上 |
+| `Trench-Trench Left` | 左外侧 Trench | 朝场心边开边吸 | 同侧 Trench（横臂下穿过） | 同上 |
+| `Trench-Trench Right` | 右外侧 Trench | 朝场心边开边吸（镜像） | 同侧 Trench（横臂下穿过） | 同上 |
+
+#### 发车摆放（必须按这个摆）
+
+1. **位置在起始线后缘**：前（intake 侧）保险杠贴近 **Robot Starting Line**（Alliance Zone 边界、
+   位于 Trench / Bump / Hub 靠 Alliance Wall 一侧前方的联盟色线；按 2026 Game Manual §5.3，Alliance Zone
+   深 158.6 in = 4.029 m）。默认代码按前保险杠离线后方 5 cm 计算（`kStartBumperBehindLineMeters`），
+   贴线发车就把这个常量改成 `0`。
+2. **朝向 intake 朝 neutral zone**：车头 intake 正对 neutral zone（不是朝着 Hub），车尾 shooter 朝向
+   Alliance Wall 一侧。本车 intake 在车头、shooter 在车尾（相差 180°），固定 hood 没有角度调节。
+3. **横向在场地最外边缘（贴护栏一侧的外侧 Trench 口）**：左选项摆在场地最左外侧左 Trench 口，
+   右选项摆在场地最右外侧右 Trench 口；车中心默认对准 Trench 净宽开口中心（距护栏约 0.631 m），
+   **整车都在外侧 Trench 走廊内，不要摆在 Trench 和 Hub 中间的 Bump 位置上发车**。
+4. **左 / 右的含义与红蓝通用**：左 / 右以发车时面对 neutral zone 的左手 / 右手边为准（站在本联盟
+   Alliance Wall 后往外看，左就是左边、右就是右边）。所有步骤都是相对距离和相对转角，因此红方、蓝方
+   用同一套选项，代码不需要查联盟颜色。
+
+#### 动作顺序（以左侧为例，右侧左右镜像）
+
+`TrenchAutoPlan`（`auto/TrenchAutoPlan.java`，纯逻辑无硬件依赖）把路线拆成 `driveSteps()` 和最后的
+`aimTurnDegrees()`：
+
+1. **穿 Trench 出去**：直行 `driveDistance` 穿所选外侧 Trench 进入 neutral zone，直到车尾保险杠也离开
+   障碍带远边（远边约 X = 5.22 m，再留 `kExitMarginMeters` = 0.30 m 余量）。
+2. **朝场心转向并吸球**：因为 Trench 中心距护栏只有 0.631 m，原地直接转 90° 车尾角会扫护栏，所以先转
+   `kIntakeNudgeTurnDeg`（默认 15°，左侧为右转），再 `raceWith(intakeCommand())` 开 intake 前进
+   `kIntakeNudgeMeters`（默认 0.6 m）远离护栏并顺路吸球，然后补转剩下 75° 凑成朝场心的 90°。
+3. **继续吸球横移**：`raceWith(intakeCommand())` 沿场心方向直行横移（`raceWith` 保证这段走完 intake 自动停，
+   不会把自动挂死）。
+   - `Trench-Bump`：从 Trench 中心线起的总向内横移为 `kIntakeDistanceBumpReturnMeters`
+     （默认 `2.25 − 0.6312 ≈ 1.62 m`，正好落到同侧 Bump 坡道中心线附近）。随后再转 90°（左侧即**再右转 90°**）
+     让车头朝 Alliance Wall、车尾 shooter 朝 neutral zone，直开翻越同侧 Bump 坡道回场。Bump 是约 6.5 英寸高的
+     实心坡道，只能开上去翻过去，不能从底下穿。
+   - `Trench-Trench`：从 Trench 中心线起往场心吸球横移 `kIntakeDistanceTrenchReturnMeters`（默认 0.9 m），
+     然后转 180° 面朝外侧、横退回离 Trench 中心线 `kTrenchReturnLaneOffsetMeters`（默认 0.14 m）的位置，
+     再转 90° 摆正车头朝 Alliance Wall，直穿同侧 Trench 回来（Trench 横臂净高约 22.25 英寸，确认实车高度能过）。
+4. **过线后瞄准并发射**：回来这段直行结束时，整车连同车尾保险杠都在起始线后方（默认离线内 0.30 m，
+   `kShootLineClearanceMeters`）。随后原地执行 `aimTurnDegrees()`：按当前回场位置与 Hub 顶部开口水平中心
+   （X 取 Hub 前后两面 AprilTag 中点约 4.612 m，Y 取场地宽中点）用 `atan2` 自动算出转角，把**车尾 shooter**
+   转到正对 Hub（默认 Bump 版约 ±51°，Trench 版约 ±66°；左右镜像正负相反），然后执行 `autoShootCommand()`
+   发射 `kShotWindowSec`（2 秒）并全部停机。`finallyDo` 保证中途取消 / A-Stop / 超时也会停机构和底盘。
+
+#### 时序预算与参数表
+
+| 阶段 | 超时 | 说明 |
+|---|---|---|
+| 发射前行驶 / 吸球 / 对齐（`driveSteps()`） | `Constants.AutoTrench.kDrivePhaseTimeoutSec` = **10.0 s** | 整段共享一个总超时，超时后仍接着瞄准发射 |
+| 最后对 Hub 瞄准转向（`turnInPlace(aimTurnDegrees)`） | `Constants.AutoTrench.kAimTurnTimeoutSec` = **2.0 s** | 单独计时，不被前面行驶超时吃掉 |
+| 发射窗口（`autoShootCommand`） | `kShotWindowSec` = **2.0 s** | 与现有带发射自动共用，含从怠速拉到发射转速 |
+
+三段上限相加 **14.0 s < 15 s** 自动阶段，留 1 秒余量。每个 `driveDistance` / `turnInPlace` 自身仍有
+`Constants.Drive.kAutoMoveTimeoutSec`（默认 8 s）兜底，但会被外层 10 s / 2 s 总超时提前截断。
+
+路线常量全部集中在 `Constants.AutoTrench`：
+
+| 常量 | 默认值 | 来源 / 性质 |
+|---|---|---|
+| `kFieldWidthMeters` | 8.043 | AndyMark 场地宽（WPILib `2026-rebuilt-andymark.json`；Welded 为 8.069，差 2.6 cm） |
+| `kStartingLineXMeters` | `158.6 * 0.0254` ≈ 4.029 | 手册 §5.3 Alliance Zone 深度 = Robot Starting Line 位置 |
+| `kStripDepthMeters` | `47.0 * 0.0254` ≈ 1.194 | 手册 Hub / Trench 深度 47 in，用于估算障碍带远边 |
+| `kTrenchCenterFromGuardrailMeters` | 0.6312 | AndyMark Trench AprilTag Y（净宽 50.34 in 开口中心） |
+| `kBumpCenterFromGuardrailMeters` | 2.25 | 官方场地渲染图量得坡道面约 1.28~3.21 m 的中心，建议卷尺复核 |
+| `kHubTargetXMeters` | `(4.0079 + 5.2152) / 2` ≈ 4.612 | AndyMark Hub 前后两面 AprilTag X 中点（顶部开口参考点） |
+| `kRobotHalfLengthMeters` | 0.55 | **假设占位值**：沿 intake→shooter 轴保险杠半长，实车未提供，量完改实测一半 |
+| `kStartBumperBehindLineMeters` | 0.05 | 发车前保险杠在起始线后方的距离（贴线改 0） |
+| `kExitMarginMeters` | 0.30 | 出 Trench 车尾再离远边的余量 |
+| `kIntakeNudgeTurnDeg` / `kIntakeNudgeMeters` | 15° / 0.60 m | 防扫护栏的小角度预转与吸球前挪 |
+| `kIntakeDistanceBumpReturnMeters` | ≈ 1.62 m | Bump 返回总向内横移量（改了之后落点偏离 Bump 中心，但瞄准角会自动重算） |
+| `kIntakeDistanceTrenchReturnMeters` | 0.90 m | Trench 返回往场心吸球的横移量 |
+| `kTrenchReturnLaneOffsetMeters` | 0.14 m | Trench 返回直穿车中心相对 Trench 中心的内偏（兼顾护栏转向余量与 Trench 净宽） |
+| `kShootLineClearanceMeters` | 0.30 m | 回来车尾越过起始线进入联盟区的距离 |
+| `kDrivePhaseTimeoutSec` / `kAimTurnTimeoutSec` | 10.0 s / 2.0 s | 行驶与瞄准超时预算（时序初始值，待实车确认） |
+
+**使用前提与限制（重要）**：
+
+- **必须先标定底盘**：`kDriveGearRatio` 目前仍是占位 `1.0`、`kTrackWidthMeters` 是占位 `0.60 m`。不标定
+  减速比和轮距，上面所有距离和转角都会差好几倍。先按本节「标定」流程跑 `Drive Test` 校准，再试这四个自动。
+- **占位半车长**：`kRobotHalfLengthMeters = 0.55 m` 是假设值；量好实车含保险杠车长后改成实测一半。
+  单测 `TrenchAutoPlanTest` 里用的碰撞检查半宽 `TEST_HALF_WIDTH_M = 0.43 m` 也是假设值，实车宽度不同就同步改
+  它并确认走廊间隙断言仍通过。
+- **纯编码器死推算，无陀螺仪纠偏**：直行不纠航向，翻车 / 被撞 / 翻越 Bump 打滑或爬上爬下都会带来里程误差；
+  从 Trench 直穿回来还是翻越 Bump 回来哪个更稳，以场地实跑为准。本套自动目前**只经过本机编译、几何单测与
+  代码走查，未实车验证**，第一次上车请架空核对方向、再空旷场地低速试跑，手放在 A-Stop / Disable 旁。
+- 自动发射目标转速 ≤ 0 时，这四个选项在发射启动时同样会报一次 Driver Station 警告并且不送球。
 
 ### 标定（不标定自动一定不准）
 
@@ -389,7 +487,7 @@ DebugDashboard；单位 V / A，电流按 20 Hz 更新，电压按 Phoenix 默�
 | 电压正常但 `ShooterRps` 不涨 | 编码器 / 速度环问题（gear ratio、接线、增益） |
 
 每颗电机的 `getConfigurator().apply(...)` 都会检查状态码，失败时 Driver Station 报
-error（带电机名和状态码）；`Shoot Only` / `Drive + Shoot` 启动时若
+error（带电机名和状态码）；`Shoot Only`、`Drive + Shoot` 和四套 `Trench-*` 自动的发射启动时若
 `Auto Shooter Target Speed` ≤ 0，会报一次警告：shooter 与 feed 都不会有输出。
 
 ### 可改：面板上直接调
@@ -465,7 +563,7 @@ error（带电机名和状态码）；`Shoot Only` / `Drive + Shoot` 启动时�
 这是软件停止，不替代硬件急停按钮、主断路器和物理安全流程。
 
 **手动与自动转速分开**：`Shooter Target Speed` 只改手动 RT 发射及录制时录下的动作；
-`Auto Shooter Target Speed` 只改 `Shoot Only` 和 `Drive + Shoot`。两套设置都持久化，重启后保留。
+`Auto Shooter Target Speed` 只改 `Shoot Only`、`Drive + Shoot` 和四套 `Trench-*` 自动。手动与自动这两套转速设置都持久化，重启后保留。
 数字输入后点提交；转速为 0 时飞轮停、feed 不转。自动距离与方向同时用于 `Drive + Shoot` 和
 `Drive + Intake`，录制回放仍按 CSV 原样执行。
 

@@ -12,6 +12,7 @@ import edu.wpi.first.wpilibj2.command.button.CommandPS4Controller;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.button.Trigger;
 import frc.robot.auto.PathRecorder;
+import frc.robot.auto.TrenchAutoPlan;
 import frc.robot.commands.AutoRoutines;
 import frc.robot.dashboard.DebugDashboard;
 import frc.robot.subsystems.DriveSubsystem;
@@ -253,6 +254,15 @@ public class RobotContainer {
     m_autoChooser.addOption("Shoot Only", m_autoRoutines.shootOnly());
     m_autoChooser.addOption("Drive + Shoot", m_autoRoutines.driveAndShoot());
     m_autoChooser.addOption("Drive + Intake", m_autoRoutines.driveAndIntake());
+
+    // Trench 出去吸球 → 同侧 Bump / Trench 回来 → 过线后 shooter 对准 Hub 发射（左右可选）
+    for (TrenchAutoPlan.ReturnPath returnPath : TrenchAutoPlan.ReturnPath.values()) {
+      for (TrenchAutoPlan.Side side : TrenchAutoPlan.Side.values()) {
+        m_autoChooser.addOption(
+            TrenchAutoPlan.optionName(side, returnPath),
+            m_autoRoutines.trenchCollectAndShoot(side, returnPath));
+      }
+    }
     SmartDashboard.putData("Auto Selector", m_autoChooser);
   }
 
