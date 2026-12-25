@@ -25,8 +25,9 @@ src/main/java/frc/robot/
     └── FeedGate.java            一发球的送球决策：到速锁存 + 反卡球（有单测）
 ```
 
-`src/main/deploy/elastic-layout-1219.json` 是仓库自带的 Elastic 单页布局：`Main` 页签包含软件
-E-Stop / A-Stop、反卡球、自动程序、方向、距离和手动 / 自动转速（第 8 节）。
+`src/main/deploy/elastic-layout-1225.json` 是仓库自带的 Elastic 单页布局：`Main` 页签包含软件
+E-Stop / A-Stop、反卡球、自动程序（含四套 Trench 自动）、方向、距离、手动 / 自动转速，以及
+左右里程与飞轮到速只读指示（第 8 节）。
 
 ---
 
@@ -38,7 +39,7 @@ E-Stop / A-Stop、反卡球、自动程序、方向、距离和手动 / 自动�
    （2027 换成对应年份的 json）。
 3. 把本目录下的 `src/main/java/frc/robot/` **整个覆盖**到新项目里（`Main.java` 直接覆盖，没问题）。
    `src/test/java` 下的单测可以一起拷过去。想要现成的 Elastic 面板，把
-   `src/main/deploy/elastic-layout-1219.json` 也按同样的路径拷过去（第 8 节）。
+   `src/main/deploy/elastic-layout-1225.json` 也按同样的路径拷过去（第 8 节）。
 4. 打开 `Constants.java`，按你的实际接线改 **CAN ID** 和 **方向**（见第 3 节）。
 5. `./gradlew build` 先确认能编译、单测能过（`./gradlew test` 单独跑单测），再 `./gradlew deploy` 部署。
 
@@ -229,7 +230,7 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 
 ### Trench 吸球 + 回场发射自动（Trench-Bump / Trench-Trench，左右可选）
 
-在 Elastic `Auto Selector` 里直接选这四个选项之一（不需要改布局、不用额外下拉框）：
+在 Elastic `Auto Selector` 里直接选这四个选项之一（就在原下拉框里，不用额外加下拉框）：
 
 | 选项名 | 出发路线 | 中间吸球 | 回联盟区路线 | 最后发射 |
 |---|---|---|---|---|
@@ -444,14 +445,18 @@ Elastic 里点右上角 **Add widget**，选好类型后把下面的 key 填进 
 
 | NT key | 内容 | 建议 widget |
 |---|---|---|
-| `/Dashboard/Intake/RPS` | intake 实测转速 | `Text Display` |
-| `/Dashboard/Feed/RPS` | feed 实测转速 | `Text Display` |
-| `/Dashboard/Shooter/RPS` | 飞轮实测转速 | `Text Display`（或 `Graph` 看曲线） |
-| `/Dashboard/Shooter/TargetRps` | 当前目标转速 | `Text Display` |
-| `/Dashboard/Shooter/ErrorRps` | 目标 − 实测 | `Text Display` |
+| `/Dashboard/Intake/RPS` | intake 实测转速 | `Large Text Display` |
+| `/Dashboard/Feed/RPS` | feed 实测转速 | `Large Text Display` |
+| `/Dashboard/Shooter/RPS` | 飞轮实测转速 | `Large Text Display`（或 `Graph` 看曲线） |
+| `/Dashboard/Shooter/TargetRps` | 当前目标转速 | `Large Text Display` |
+| `/Dashboard/Shooter/ErrorRps` | 目标 − 实测 | `Large Text Display` |
 | `/Dashboard/Shooter/AtSpeed` | 是否到速 | `Boolean Box` |
 | `/Dashboard/Drive/Flipped` | 是否换头 | `Boolean Box` |
-| `/Dashboard/Auto/Slot` | 当前第几条自动 | `Text Display` |
+| `/Dashboard/Auto/Slot` | 当前第几条自动 | `Large Text Display` |
+
+> **只读显示别用 `Text Display`**：按 Elastic `v2026.1.1` 源码核对，`Text Display` 即使关掉提交按钮仍是
+> 可按回车往 topic 回写的输入框，只适合可写 setpoint；只读遥测请用 `Large Text Display`（纯 `Text` 展示）。
+> `/Drive/LeftMeters` 与 `/Drive/RightMeters`（`/Drive` 下只读里程）建议用 `Large Text Display`。
 | `/Dashboard/Auto/Recording` | 是否在录 | `Boolean Box` |
 
 ### 电机遥测与故障判别（/Drive 与 /Dumper，只读）
@@ -522,7 +527,7 @@ error（带电机名和状态码）；`Shoot Only`、`Drive + Shoot` 和四套 `
 仓库布局的 `Main` 页签已经带上全部常用控件（下一节）。其余 key 想摆整齐，建议另加一个
 `Tuning` tab，分三块：
 
-- **左**：Shooter RPS / Target / Error 三个 Number，外加 AtSpeed 指示灯
+- **左**：Shooter RPS / Target / Error 三个 `Large Text Display`，外加 AtSpeed 指示灯
 - **中**：三个 Setpoint 滑块
 - **右**：FeedDuty / IntakeDuty 滑块 + Auto Slot / Recording
 
@@ -530,25 +535,29 @@ error（带电机名和状态码）；`Shoot Only`、`Drive + Shoot` 和四套 `
 
 ### 布局文件：Main 单页
 
-仓库带了一份布局 `src/main/deploy/elastic-layout-1219.json`：一个 **Main** 页签、九个 widget，
-跟着代码一起部署，换电脑不用重摆。所有控件都限制在 6 格（768）宽，适配截图中的窗口。
+仓库带了一份布局 `src/main/deploy/elastic-layout-1225.json`：一个 **Main** 页签、十二个 widget，
+跟着代码一起部署，换电脑不用重摆。所有控件都限制在 6 格（768）宽，适配窗口。2026-12-25 起按规则
+按文件名日期同步规则更新为当日日期 `1225`，并新增第 4 行三个只读标定 / 状态控件。
 
 | widget | 类型 | topic / 作用 |
 |---|---|---|
 | E-Stop | `Toggle Button` | `/Dashboard/EStop`，取消所有命令并停输出 |
 | A-Stop (Auto) | `Toggle Button` | `/Dashboard/Auto/AStop`，只停当前自动 |
 | Anti-Jam | `Toggle Switch` | 反卡球开关，默认关 |
-| Auto Selector | `ComboBox Chooser` | `/SmartDashboard/Auto Selector`，默认 None |
+| Auto Selector | `ComboBox Chooser` | `/SmartDashboard/Auto Selector`，默认 None；含四套 `Trench-*` 选项 |
 | Auto Drive Direction | `ComboBox Chooser` | `/SmartDashboard/Auto Drive Direction`，默认 Backward |
 | T3 Pro Layout | `ComboBox Chooser` | `/SmartDashboard/Controller Layout`，XInput / DS4，默认 XInput，持久化 |
 | Auto Drive Distance (m) | `Number Slider` | 0 ~ 1.8 m，步进 0.1，松手才发值 |
 | Auto Shooter Target Speed (RPS) | `Text Display` | 固定自动专用数字输入，0 ~ 120 rps |
 | Shooter Target Speed (RPS) | `Text Display` | 手动专用数字输入，0 ~ 120 rps |
+| Left Drive (m) | `Large Text Display` | `/Drive/LeftMeters`，只读左轮里程（标定距离用，纯只读不回写） |
+| Right Drive (m) | `Large Text Display` | `/Drive/RightMeters`，只读右轮里程（标定距离用，纯只读不回写） |
+| Shooter At Speed | `Boolean Box` | `/Dashboard/Shooter/AtSpeed`，只读飞轮到速灯 |
 
 怎么用：
 
 1. 部署代码（`src/main/deploy/` 下的文件会一起传上去）。
-2. Elastic 连上机器人后按 `Ctrl+D`（Load Layout From Robot）→ 选 `elastic-layout-1219` → `Full Reload`。
+2. Elastic 连上机器人后按 `Ctrl+D`（Load Layout From Robot）→ 选 `elastic-layout-1225` → `Full Reload`。
    没连机器人也可以 `File → Open Layout` 直接打开仓库里这个文件；下拉框要连上机器人后才有选项。
 3. 其他 key 照上面的表手动 Add widget，或者往这个文件里继续加。
 
@@ -572,7 +581,7 @@ error（带电机名和状态码）；`Shoot Only`、`Drive + Shoot` 和四套 `
 | 用途 | Elastic 里的类型 | 关键属性 |
 |---|---|---|
 | 显示数字（转速/误差） | `Text Display` | `topic`, `period` |
-| 大字号显示 | `Large Text Display` | `topic`, `period` |
+| 只读数值 / 大字号显示 | `Large Text Display` | `topic`, `period`（`data_type` 按 topic 填 `double`） |
 | 可拖动的参数 | `Number Slider` | `topic`, `min_value`, `max_value`, `divisions`, `update_continuously` |
 | 开关 | `Toggle Switch` | `topic` |
 | 锁存按钮 | `Toggle Button` | `topic`, `period`, `data_type` |
