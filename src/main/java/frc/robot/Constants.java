@@ -105,16 +105,16 @@ public final class Constants {
   }
 
   /**
-   * Dumper 机构：一颗 intake roller、两颗 feed、一颗主 roller（发射轮）。
+   * Dumper 机构：一颗 intake roller、两颗 feed、一颗主 roller（发射轮），全部为 Kraken X44。
    *
-   * <p>全部是 Kraken X60 + TalonFX（Phoenix 6）。
+   * <p>底盘才是两颗 Kraken X60；这里的四颗机构电机都是 TalonFX 控制的 X44（Phoenix 6）。
    */
   public static final class Dumper {
     private Dumper() {}
 
     // ---- CAN ID ----
-    public static final int kIntakeId = 4;
-    public static final int kFeedLeaderId = 3;
+    public static final int kIntakeId = 3;
+    public static final int kFeedLeaderId = 4;
     public static final int kFeedFollowerId = 5;
     public static final int kShooterId = 6;
 
@@ -136,13 +136,10 @@ public final class Constants {
     /** 收球时 intake roller 的出力。 */
     public static final double kIntakeDuty = 0.85;
 
-    /** 收球时 feed 的"辅助吸入"出力。不想让 feed 转就设 0。 */
-    public static final double kFeedAssistDuty = 0.25;
-
     /** 发射时 feed 的出力。 */
     public static final double kFeedDuty = 0.95;
 
-    /** 卡球时所有机构反转的出力（负值）。 */
+    /** 吐球时 intake 与 feed 一起反转的出力（负值）；飞轮不参与反转。 */
     public static final double kUnjamDuty = -0.6;
 
     // ---- 往回发射（eject）----
@@ -200,8 +197,8 @@ public final class Constants {
     /**
      * 反卡球打开、飞轮还没到速时 feed 的出力（负值 = 反转，把球退离正在加速的飞轮）。
      *
-     * <p><b>没有实车依据</b>：先取和 {@code kFeedAssistDuty} 同一个量级，往轻里取——退不动球
-     * 只是等于没开，退得太猛会把球整个退出仓。上车试了再调。
+     * <p><b>没有实车依据</b>：先取一个较轻的反转量级——退不动球只是等于没开，退得太猛会把球
+     * 整个退出仓。上车试了再调。
      */
     public static final double kAntiJamFeedDuty = -0.25;
 

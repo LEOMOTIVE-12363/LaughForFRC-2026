@@ -1,5 +1,6 @@
 package frc.robot.subsystems;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,5 +27,17 @@ class DumperSubsystemTest {
   @Test
   void positiveAutoShooterTargetDoesNotNeedWarning() {
     assertFalse(DumperSubsystem.autoShooterTargetNeedsWarning(65.0));
+  }
+
+  @Test
+  void onlyFinitePositiveTargetsAreCommandedToTheVelocityLoop() {
+    assertEquals(65.0, DumperSubsystem.sanitizeShooterTargetRps(65.0));
+    assertEquals(0.0, DumperSubsystem.sanitizeShooterTargetRps(0.0), "目标 0 应该真正停机");
+    assertEquals(0.0, DumperSubsystem.sanitizeShooterTargetRps(-30.0), "负目标不能反转发射轮");
+    assertEquals(0.0, DumperSubsystem.sanitizeShooterTargetRps(Double.NaN));
+    assertEquals(
+        0.0,
+        DumperSubsystem.sanitizeShooterTargetRps(Double.POSITIVE_INFINITY),
+        "无穷大不能进速度环");
   }
 }

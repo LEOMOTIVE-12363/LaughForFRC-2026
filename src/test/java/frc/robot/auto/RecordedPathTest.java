@@ -127,4 +127,51 @@ class RecordedPathTest {
     assertNull(RecordedPath.loadDefault(deploy, recorded));
     assertTrue(Files.notExists(tempDir.resolve("home/auto_recording_1.csv.tmp")));
   }
+
+  @Test
+  void loadSkipsUnsafeValuesBadTimesAndNormalizesTheTimeOrigin() throws IOException {
+    Path file = tempDir.resolve("hostile.csv");
+    Files.writeString(
+        file,
+        String.join(
+            "\n",
+            "t,left,right,intake,feed,shooter",
+            // 合法首帧，故意从 10 秒开始；读入后应平移到 0。
+            "10.0,0.25,0.25,0.5,0.0,0.0",
+            // 非有限值整行丢弃，不能变成 NaN 输出。
+            "10.01,NaN,0.25,0.5,0.0,0.0",
+            "10.015,0.25,Infinity,0.5,0.0,0.0",
+            // 合法第二帧。
+            "10.02,0.5,0.4,0.2,0.9,60.0",
+            // 占空比 / 飞轮目标越界整行丢弃。
+            "10.025,1.5,0.0,0.0,0.0,0.0",
+            "10.03,0.25,0.25,-1.2,0.0,0.0",
+            "10.04,0.25,0.25,0.5,1.01,0.0",
+            "10.05,0.25,-0.25,0.0,-1.01,0.0",
+            "10.06,0.25,0.25,0.5,0.2,-1.0",
+            "10.07,0.25,0.25,0.5,0.2,121.0",
+            // 合法的吐球倒转占空比（负值最低到 -1）。
+            "10.08,0.0,0.0,-0.6,-0.6,0.0",
+            // 时间倒流和重复时间戳都不能破坏二分查找。
+            "10.05,0.9,0.9,0.9,0.9,60.0",
+            "10.08,0.9,0.9,0.9,0.9,60.0",
+            ""));
+
+    RecordedPath path = RecordedPath.load(file);
+
+    assertEquals(3, path.size(), "只有三行有限、在范围内且时间严格递增的帧能留下");
+    assertEquals(0.08, path.getTotalTime(), 1e-9, "总时长从首个有效帧起算");
+    RecordedPath.Sample first = path.sampleAt(0.0);
+    assertEquals(0.25, first.leftOutput(), 1e-9);
+    assertEquals(0.0, first.feedDuty(), 1e-9);
+    RecordedPath.Sample reverse = path.sampleAt(0.08);
+    assertEquals(-0.6, reverse.intakeDuty(), 1e-9, "合法的反转吐球占空比仍可回放");
+    assertEquals(-0.6, reverse.feedDuty(), 1e-9);
+    RecordedPath.Sample midpoint = path.sampleAt(0.01);
+    assertTrue(
+        Double.isFinite(midpoint.leftOutput())
+            && midpoint.leftOutput() > 0.25
+            && midpoint.leftOutput() < 0.5,
+        "坏行不能污染相邻帧之间的插值");
+  }
 }

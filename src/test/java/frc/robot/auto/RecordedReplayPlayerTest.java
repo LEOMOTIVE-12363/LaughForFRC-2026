@@ -225,7 +225,7 @@ class RecordedReplayPlayerTest {
     return new double[] {0.4, 0.4, 0.0, feeding ? kFeed : 0.0, shooting ? kShoot : kIdle};
   }
 
-  /** 飞轮没在转，只有收球辅助的 feed：0.5~1.0 秒（25 拍）。 */
+  /** 兼容旧录像里"飞轮没转、feed 单独低速收球"的片段：0.5~1.0 秒（25 拍）。 */
   private static double[] intakeAssistOnly(double t) {
     boolean feeding = 0.5 <= t && t < 1.0;
     return new double[] {0.4, 0.4, 0.85, feeding ? 0.25 : 0.0, 0.0};
