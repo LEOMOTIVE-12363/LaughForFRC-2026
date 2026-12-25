@@ -40,8 +40,9 @@ public class DriveSubsystem extends SubsystemBase {
   /**
    * 换头：驾驶方向翻转。
    *
-   * <p>翻过来之后，"往前推"变成机器人向车尾方向走，转向也随之镜像——
-   * 相当于驾驶员站到了车的另一头。只影响手动 arcadeDrive，不影响自动。
+   * <p>翻过来之后，"往前推"变成机器人向车尾方向走；但右转仍然是车体顺时针转，所以只反转
+   * 前进分量、不反转转向分量。这样驾驶员站到车的另一头后，右推摇杆仍然是向自己的右侧转。
+   * 只影响手动 arcadeDrive，不影响自动。
    */
   private boolean m_driveFlipped = false;
 
@@ -129,6 +130,18 @@ public class DriveSubsystem extends SubsystemBase {
   // 手动
   // ------------------------------------------------------------------
 
+  /** 已按当前车头方向处理好的驾驶输入：前进 / 右转为正。 */
+  record DriveInputs(double forward, double turn) {}
+
+  /**
+   * 按车头方向处理前后与转向。换头只反转前后；右转始终为正（顺时针），与驾驶员站在哪一头无关。
+   *
+   * <p>纯函数，交给 {@code DriveSubsystemTest} 锁住换头后的转向极性。
+   */
+  static DriveInputs applyDriveDirection(double forward, double turn, boolean flipped) {
+    return flipped ? new DriveInputs(-forward, turn) : new DriveInputs(forward, turn);
+  }
+
   /**
    * Arcade 驾驶：一个摇杆控制前后，另一个控制转向。
    *
@@ -139,11 +152,9 @@ public class DriveSubsystem extends SubsystemBase {
     forward = MathUtil.applyDeadband(forward, Constants.Drive.kDeadband);
     turn = MathUtil.applyDeadband(turn, Constants.Drive.kDeadband);
 
-    if (m_driveFlipped) {
-      // 换头：前后和转向同时镜像，驾驶员相当于站到了车的另一头
-      forward = -forward;
-      turn = -turn;
-    }
+    DriveInputs inputs = applyDriveDirection(forward, turn, m_driveFlipped);
+    forward = inputs.forward();
+    turn = inputs.turn();
 
     if (Constants.Drive.kInvertTurn) {
       turn = -turn;
