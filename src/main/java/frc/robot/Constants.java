@@ -105,6 +105,124 @@ public final class Constants {
   }
 
   /**
+   * Trench 自动（Trench 出去吸球、同侧 Bump 或 Trench 回来、过起始线后朝 Hub 发射）的路线参数。
+   *
+   * <p>发车约定：机器人在 Alliance Zone 内、前（intake 侧）保险杠在 Robot Starting Line 后缘，
+   * intake 朝 neutral zone（不朝 Hub），整车贴所选左 / 右外侧 Trench 口停放（贴场地最外边缘、靠护栏
+   * 一侧），<b>不是</b>停在 Trench 与 Hub 之间的 Bump 位置。左 / 右以面对 neutral zone 时的车体左右
+   * 为准，全部动作都是相对距离与相对转角，红蓝通用。
+   *
+   * <p>机构方向契约：intake 在车头（{@code driveDistance} 正值的前进端），shooter 在车尾（相差
+   * 180°），固定 hood 没有角度调节，所以靠最后原地转向把车尾 shooter 对准 Hub。
+   *
+   * <p>下面这些路线距离 / 角度 / 超时大多是待实车标定的初始值，{@code kRobotHalfLengthMeters}
+   * 还是半车长假设值。{@link Drive#kDriveGearRatio} 为 1.0 占位时距离 / 角度都走不准。
+   */
+  public static final class AutoTrench {
+    private AutoTrench() {}
+
+    // ---- 官方场地几何（AndyMark）----
+    // 来源：2026 Game Manual §5.3~5.6 与 WPILib 2026-rebuilt-andymark.json AprilTag 布局
+
+    /** 场地宽（米）：AndyMark 8.043（Welded 为 8.069，相差约 2.6 cm）。 */
+    public static final double kFieldWidthMeters = 8.043;
+
+    /** Robot Starting Line 距本 Alliance Wall 的距离（米）：Alliance Zone 深 158.6 in。 */
+    public static final double kStartingLineXMeters = 158.6 * 0.0254;
+
+    /** 起始线前 Trench / Hub 障碍带深度（米）：47 in，远边约在 5.22 m 处。 */
+    public static final double kStripDepthMeters = 47.0 * 0.0254;
+
+    /**
+     * Trench 净宽开口中心距同侧护栏（米）：Trench AprilTag Y = 0.6312。
+     *
+     * <p>净宽开口宽 50.34 in（约 1.279 m），中心对准这个开口。
+     */
+    public static final double kTrenchCenterFromGuardrailMeters = 0.6312;
+
+    /**
+     * 同侧 Bump 坡道中心距同侧护栏（米），默认 2.25。
+     *
+     * <p>官方场地渲染图量得坡道面约 1.28~3.21 m，中心约 2.25 m；可实车卷尺复核。
+     */
+    public static final double kBumpCenterFromGuardrailMeters = 2.25;
+
+    /** Hub 顶部开口水平参考点 X（米）：Hub 前后两面 AprilTag X 的中点 (4.0079 + 5.2152) / 2。 */
+    public static final double kHubTargetXMeters = (4.0079 + 5.2152) / 2.0;
+
+    // ---- 车体与发车位置（待实测 / 调整）----
+
+    /**
+     * 半车长（米）：沿 intake→shooter 轴的保险杠半长。
+     *
+     * <p>实车车长未提供，先按约 1.1 m 车长占位，量完保险杠总长后改成实测一半。
+     */
+    public static final double kRobotHalfLengthMeters = 0.55;
+
+    /** 发车时前保险杠在起始线后方留的距离（米），默认 5 cm；贴线发车改成 0。 */
+    public static final double kStartBumperBehindLineMeters = 0.05;
+
+    // ---- 路线几何（初始标定值，实车调）----
+
+    /**
+     * 穿出 Trench 后车尾保险杠越过障碍带远边的余量（米）。
+     *
+     * <p>保证整车出 Trench 后再转向，不在 Trench 里原地打转扫立柱。
+     */
+    public static final double kExitMarginMeters = 0.30;
+
+    /**
+     * 出 Trench 后先朝场心小转的角度（度）：随后开 intake 走一小段再补转剩下的角到 90°。
+     *
+     * <p>不直接原地转 90° 的原因：Trench 中心距护栏只有 0.631 m，原地大角度转向车尾角会扫到护栏。
+     */
+    public static final double kIntakeNudgeTurnDeg = 15.0;
+
+    /**
+     * 小角度转完之后边开 intake 边往场心走的距离（米）。
+     *
+     * <p>走完再补转剩下的 {@code 90 - kIntakeNudgeTurnDeg} 度，凑成朝场心的 90°。
+     */
+    public static final double kIntakeNudgeMeters = 0.60;
+
+    /**
+     * Bump 返回时从 Trench 中心线往场心的总吸球横移量（米，含上面 nudge 已横移的分量）。
+     *
+     * <p>默认 = Bump 与 Trench 中心距护栏的差（2.25 − 0.6312 ≈ 1.62 m），落到 Bump 中心线上；
+     * 改这个值后最后对 Hub 的瞄准角会自动重算，但回场位置可能偏离 Bump 坡道中心。
+     */
+    public static final double kIntakeDistanceBumpReturnMeters =
+        kBumpCenterFromGuardrailMeters - kTrenchCenterFromGuardrailMeters;
+
+    /** Trench 返回时从 Trench 中心线往场心吸球的总横移量（米），随后掉头退回 Trench 走廊。 */
+    public static final double kIntakeDistanceTrenchReturnMeters = 0.90;
+
+    /**
+     * Trench 返回时直穿 Trench 的车中心相对 Trench 中心线往场心方向的偏移（米）。
+     *
+     * <p>保留一点内偏（默认 0.14 m）让车中心离护栏更远，对准 −X 和最后瞄准转向时不扫护栏；
+     * 同时整车仍在 Trench 净宽 1.279 m 开口内（对约 0.86 m 宽车体仍有数厘米净宽余量）。
+     */
+    public static final double kTrenchReturnLaneOffsetMeters = 0.14;
+
+    /** 回来时车尾（shooter 侧）保险杠越过起始线进入联盟区的距离（米），保证整车过线后才发射。 */
+    public static final double kShootLineClearanceMeters = 0.30;
+
+    // ---- 时序预算（初始值，待实车确认）----
+
+    /**
+     * 发射前行驶 / 吸球 / 对齐阶段的总超时（秒）：超时后跳到瞄准与发射，不让整段卡在 15 秒外。
+     *
+     * <p>预算关系：kDrivePhaseTimeoutSec（10）+ kAimTurnTimeoutSec（2）+ 发射窗口（2 秒）
+     * = 14.0 s &lt; 15 s 自动阶段，留 1 s 余量。瞄准转向单独计时，不被前面行驶超时吃掉。
+     */
+    public static final double kDrivePhaseTimeoutSec = 10.0;
+
+    /** 最后对准 Hub 的原地瞄准转向超时（秒），单独计时。 */
+    public static final double kAimTurnTimeoutSec = 2.0;
+  }
+
+  /**
    * Dumper 机构：一颗 intake roller、两颗 feed、一颗主 roller（发射轮）。
    *
    * <p>全部是 Kraken X60 + TalonFX（Phoenix 6）。

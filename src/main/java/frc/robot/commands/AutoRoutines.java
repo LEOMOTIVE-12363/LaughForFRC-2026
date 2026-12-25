@@ -2,10 +2,14 @@ package frc.robot.commands;
 
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
+import frc.robot.Constants;
 import frc.robot.Tunables;
 import frc.robot.auto.PlayRecordingCommand;
+import frc.robot.auto.TrenchAutoPlan;
 import frc.robot.subsystems.DriveSubsystem;
 import frc.robot.subsystems.DumperSubsystem;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
@@ -141,6 +145,54 @@ public class AutoRoutines {
     return driveSelectedDistance()
         .raceWith(m_dumper.intakeCommand())
         .withName("Auto/DriveAndIntake");
+  }
+
+  /**
+   * Trench 自动：从选定左 / 右外侧 Trench 出发穿进 neutral zone，朝场心开 intake 吸球，
+   * 再从同侧 Bump 翻越回来（或从同侧 Trench 穿回来），整车越过起始线回到联盟区后，
+   * 把车尾 shooter 原地转到正对 Hub，以自动专用转速发射。
+   *
+   * <p>路线几何由纯逻辑类 {@link TrenchAutoPlan} 计算（有单测），这里只负责把步骤翻译成命令。
+   * 方向与 Auto Drive Direction 下拉框无关：发车时 intake 朝 neutral zone（前进 = 车头），
+   * shooter 在车尾，所以瞄准时转的是车尾方向。左 / 右按面对 neutral zone 时的车体左右算，红蓝通用。
+   *
+   * <p>时序保护：行驶超时 kDrivePhaseTimeoutSec（10 s）+ 瞄准超时 kAimTurnTimeoutSec（2 s）
+   * + 发射窗口 kShotWindowSec（2 s）合计最多 14 s，小于 15 s。预起速从发车就打开，
+   * 发射转速只读 Elastic 的 Auto Shooter Target Speed。结束或被打断都会停机构和底盘。
+   */
+  public Command trenchCollectAndShoot(
+      TrenchAutoPlan.Side side, TrenchAutoPlan.ReturnPath returnPath) {
+    TrenchAutoPlan plan =
+        new TrenchAutoPlan(TrenchAutoPlan.Parameters.fromConstants(side, returnPath));
+
+    List<Command> driveCommands = new ArrayList<>();
+    for (TrenchAutoPlan.Step step : plan.driveSteps()) {
+      switch (step.kind()) {
+        case DRIVE -> driveCommands.add(m_drive.driveDistance(step.value()));
+        case TURN -> driveCommands.add(m_drive.turnInPlace(step.value()));
+        case INTAKE_DRIVE ->
+            driveCommands.add(
+                m_drive.driveDistance(step.value()).raceWith(m_dumper.intakeCommand()));
+      }
+    }
+
+    Command drivePhase =
+        Commands.sequence(driveCommands.toArray(Command[]::new))
+            .withTimeout(Constants.AutoTrench.kDrivePhaseTimeoutSec);
+
+    return Commands.sequence(
+            Commands.runOnce(() -> m_dumper.setPreSpin(true)),
+            drivePhase,
+            m_drive
+                .turnInPlace(plan.aimTurnDegrees())
+                .withTimeout(Constants.AutoTrench.kAimTurnTimeoutSec),
+            m_dumper.autoShootCommand().withTimeout(kShotWindowSec))
+        .finallyDo(
+            () -> {
+              m_dumper.stopAll();
+              m_drive.stop();
+            })
+        .withName("Auto/" + TrenchAutoPlan.optionName(side, returnPath));
   }
 
   // ------------------------------------------------------------------
