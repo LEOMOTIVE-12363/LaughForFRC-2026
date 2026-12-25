@@ -79,6 +79,19 @@ public class RobotContainer {
     return xbox.and(() -> !ps4Selected.getAsBoolean()).or(ps4.and(ps4Selected));
   }
 
+  /** 已按差速驾驶约定处理好的手柄输入：前进 / 右转为正。 */
+  record ArcadeInputs(double forward, double turn) {}
+
+  /**
+   * 把手柄原始轴值换成 arcade 驾驶输入。
+   *
+   * <p>左摇杆上推是 -1，所以前进要取反；右摇杆右推是 +1，而 {@code arcadeDrive} 约定右转为正，
+   * 所以转向不能再取反。两种手柄布局的 X 轴方向一致，共用这一条映射。
+   */
+  static ArcadeInputs arcadeInputs(double leftY, double rightX) {
+    return new ArcadeInputs(-leftY, rightX);
+  }
+
   /**
    * 默认驾驶命令：只有 teleop 才写手柄驾驶输出，其他模式（自动、disabled 等）每周期停底盘。
    *
@@ -101,17 +114,44 @@ public class RobotContainer {
   }
 
   private void configureDefaultCommands() {
-    // 左摇杆 Y 前后，右摇杆 X 转向。手柄往前推是负数，所以取反。
+    // 左摇杆 Y 前后，右摇杆 X 转向；左轴上推是 -1，右轴右推是 +1。
     // 默认驾驶只在 teleop 写非零输出；其他模式每周期停底盘（自动命令占用底盘时不受影响）。
     m_drive.setDefaultCommand(
         teleopOnlyDriveCommand(
             DriverStation::isTeleopEnabled,
-            () ->
-                m_drive.arcadeDrive(
-                    isPs4Selected() ? -m_ps4.getLeftY() : -m_xbox.getLeftY(),
-                    isPs4Selected() ? -m_ps4.getRightX() : -m_xbox.getRightX()),
+            () -> {
+              boolean ps4 = isPs4Selected();
+              double leftY = ps4 ? m_ps4.getLeftY() : m_xbox.getLeftY();
+              double rightX = ps4 ? m_ps4.getRightX() : m_xbox.getRightX();
+              ArcadeInputs inputs = arcadeInputs(leftY, rightX);
+              m_drive.arcadeDrive(inputs.forward(), inputs.turn());
+            },
             m_drive::stop,
             m_drive));
+  }
+
+  /**
+   * B / Circle 的应急停止：先停当前所有底盘与机构输出，再由 {@code requestEStop} 锁存到软件
+   * E-Stop。之后必须 Disable → 在 Elastic 清除 E-Stop → Enable 才会恢复输出。
+   *
+   * <p>要求底盘和机构两个子系统，调度时会把正在执行的驾驶、发射、收球、吐球和录制回放全部
+   * 打断；不是只调用一次 {@code stopAll()} 后又让默认驾驶在下一拍把底盘写回去。
+   */
+  static Command emergencyStopCommand(
+      Runnable requestEStop,
+      Runnable stopDrive,
+      Runnable stopDumper,
+      Subsystem drive,
+      Subsystem dumper) {
+    return Commands.runOnce(
+            () -> {
+              stopDrive.run();
+              stopDumper.run();
+              requestEStop.run();
+            },
+            drive,
+            dumper)
+        .withName("EmergencyStop");
   }
 
   private void configureBindings() {
@@ -138,7 +178,7 @@ public class RobotContainer {
     // ---- 发射：按住右扳机（先加速，到速自动送球）----
     shooting.whileTrue(m_dumper.shootCommand());
 
-    // ---- 预起速：按一下 X / Square 开启，再按一下关闭（B / Circle 也能一起停）----
+    // ---- 预起速：按一下 X / Square 开启，再按一下关闭（B / Circle 的应急全停也会清掉它）----
     layoutTrigger(this::isPs4Selected, m_xbox.x(), m_ps4.square())
         .onTrue(m_dumper.togglePreSpinCommand());
 
@@ -152,8 +192,15 @@ public class RobotContainer {
     // ---- 吐球：按住 Y / Triangle，intake + feed 反转；松手后停 intake + feed，预起速不变 ----
     unjamming.whileTrue(m_dumper.unjamCommand());
 
-    // ---- 一键全停 ----
-    layoutTrigger(this::isPs4Selected, m_xbox.b(), m_ps4.circle()).onTrue(m_dumper.stopCommand());
+    // ---- B / Circle：一键应急停止，锁存到软件 E-Stop（底盘 + 机构全部停）----
+    layoutTrigger(this::isPs4Selected, m_xbox.b(), m_ps4.circle())
+        .onTrue(
+            emergencyStopCommand(
+                m_dashboard::requestEStop,
+                m_drive::stop,
+                m_dumper::stopAll,
+                m_drive,
+                m_dumper));
 
     // ---- 录路径：十字键 ←/↑/→ 选第 1/2/3 条自动；↓ 开始/结束录制 ----
     m_xbox.povLeft().onTrue(Commands.runOnce(() -> m_recorder.selectSlot(1)));
@@ -249,7 +296,7 @@ public class RobotContainer {
     stopOutputs();
   }
 
-  /** 机器人一 disable 就停机构，安全第一。 */
+  /** 机器人一 disable 就停底盘和全部机构，安全第一。 */
   public void onDisabled() {
     stopOutputs();
   }

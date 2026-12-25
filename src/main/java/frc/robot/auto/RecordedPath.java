@@ -2,6 +2,7 @@ package frc.robot.auto;
 
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.Filesystem;
+import frc.robot.Constants;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -177,6 +178,8 @@ public final class RecordedPath {
 
   public static RecordedPath load(Path file) throws IOException {
     List<double[]> frames = new ArrayList<>();
+    double firstTimestamp = Double.NaN;
+    double lastTimestamp = Double.NaN;
     for (String raw : Files.readAllLines(file)) {
       String line = raw.trim();
       if (line.isEmpty() || line.startsWith("#") || line.startsWith(HEADER)) {
@@ -191,12 +194,46 @@ public final class RecordedPath {
         for (int i = 0; i < 6; i++) {
           f[i] = i < parts.length ? Double.parseDouble(parts[i].trim()) : 0.0;
         }
+        // 录制文件是不可信输入：NaN / 无穷大、越界的电机输出、反向或超速的飞轮目标、
+        // 以及倒流 / 重复的时间戳都按坏行跳过，不能让它们进入插值或电机请求。
+        if (!isValidLoadedFrame(f)) {
+          continue;
+        }
+        if (!Double.isNaN(lastTimestamp) && f[0] <= lastTimestamp) {
+          continue;
+        }
+        if (Double.isNaN(firstTimestamp)) {
+          firstTimestamp = f[0];
+        }
+        lastTimestamp = f[0];
+        // 以第一帧为零点，避免损坏文件把首个电机输出保持到很远的未来时刻。
+        f[0] -= firstTimestamp;
         frames.add(f);
       } catch (NumberFormatException e) {
         // 单行坏了就跳过，不要因为一行脏数据整条路径作废
       }
     }
     return fromFrames(frames);
+  }
+
+  /** 读盘时的逐列范围检查；缺少的列此前已补 0。 */
+  private static boolean isValidLoadedFrame(double[] f) {
+    for (double value : f) {
+      if (!Double.isFinite(value)) {
+        return false;
+      }
+    }
+    if (f[0] < 0.0) {
+      return false;
+    }
+    // 底盘占空比 [-1, 1]；intake / feed 允许负值（吐球反转），同样限制在 [-1, 1]。
+    for (int i = 1; i <= 4; i++) {
+      if (f[i] < -1.0 || f[i] > 1.0) {
+        return false;
+      }
+    }
+    // 飞轮目标只允许 [0, kShooterMaxRps]；负转速不是录制器会产生的值，不能回放成反转。
+    return f[5] >= 0.0 && f[5] <= Constants.Dumper.kShooterMaxRps;
   }
 
   public void save(Path file) throws IOException {

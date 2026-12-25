@@ -210,6 +210,46 @@ class RobotContainerTest {
     assertFalse(selected.getAsBoolean(), "切回 Xbox 后应屏蔽 PS4 按键");
   }
 
+  @Test
+  void emergencyStopHaltsDriveAndDumperAndRequestsTheSoftwareLatch() {
+    Subsystem drive = new Subsystem() {};
+    Subsystem dumper = new Subsystem() {};
+    boolean[] driveRunning = {false};
+    boolean[] dumperRunning = {false};
+    boolean[] stoppedDrive = {false};
+    boolean[] stoppedDumper = {false};
+    boolean[] requestedLatch = {false};
+
+    m_scheduler.schedule(
+        Commands.run(() -> driveRunning[0] = true, drive)
+            .finallyDo(() -> driveRunning[0] = false)
+            .ignoringDisable(true));
+    m_scheduler.schedule(
+        Commands.run(() -> dumperRunning[0] = true, dumper)
+            .finallyDo(() -> dumperRunning[0] = false)
+            .ignoringDisable(true));
+    step();
+    assertTrue(driveRunning[0], "测试前底盘命令应该在运行");
+    assertTrue(dumperRunning[0], "测试前机构命令应该在运行");
+
+    Command stop =
+        RobotContainer.emergencyStopCommand(
+                () -> requestedLatch[0] = true,
+                () -> stoppedDrive[0] = true,
+                () -> stoppedDumper[0] = true,
+                drive,
+                dumper)
+            .ignoringDisable(true);
+    m_scheduler.schedule(stop);
+    step();
+
+    assertTrue(requestedLatch[0], "B 键必须请求锁存式软件 E-Stop");
+    assertTrue(stoppedDrive[0], "B 键必须立即停底盘输出");
+    assertTrue(stoppedDumper[0], "B 键必须立即停全部机构");
+    assertFalse(driveRunning[0], "B 键必须取消正在跑的底盘命令");
+    assertFalse(dumperRunning[0], "B 键必须取消正在跑的机构命令");
+  }
+
   /**
    * 默认驾驶只在 teleop 写手柄输出；其他模式（自动、disabled 等）每周期停底盘。
    *

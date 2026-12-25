@@ -86,7 +86,7 @@ public final class RecordedReplayPlayer {
    * <p>只认"往上跳"：往回落（松开 RT）不算新的一发，不然松手那一拍会被白白扣住。
    */
   private boolean shouldHoldFeed(double now, double targetRps, double actualRps, double feedDuty) {
-    if (targetRps == 0) {
+    if (!Double.isFinite(targetRps) || targetRps <= 0) {
       m_spinUpStart = -1.0;
       m_feedArmed = false;
       m_lastTargetRps = 0.0;

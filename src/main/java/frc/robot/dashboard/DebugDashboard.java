@@ -201,6 +201,26 @@ public class DebugDashboard extends SubsystemBase {
     return m_eStop.get(false);
   }
 
+  /**
+   * 手动 B / Circle 请求软件 E-Stop：与 Elastic 的 E-Stop 共用同一个锁存入口。
+   *
+   * <p>{@link frc.robot.Robot} 会在后续周期取消所有命令并停掉底盘与机构，直到 Disable 后在
+   * Elastic 清除按钮才允许重新使能输出。
+   */
+  public void requestEStop() {
+    m_eStop.set(true);
+  }
+
+  /** 出力参数被夹回 0~1 时同步写回面板，避免控件继续显示越界值。 */
+  static double copyDuty(DoubleEntry entry, double previous) {
+    double requested = entry.get(previous);
+    double sanitized = dutyOrDefault(requested, previous);
+    if (sanitized != requested) {
+      entry.set(sanitized);
+    }
+    return sanitized;
+  }
+
   @Override
   public void periodic() {
     // ---- 只读 ----
@@ -227,8 +247,8 @@ public class DebugDashboard extends SubsystemBase {
     Tunables.autoShooterRps = copyRps(m_auto.shooterRps(), Tunables.autoShooterRps);
     Tunables.autoDriveDistanceMeters =
         copyAutoDriveDistance(m_auto.driveDistanceMeters(), Tunables.autoDriveDistanceMeters);
-    Tunables.feedDuty = dutyOrDefault(m_feedDuty.get(Tunables.feedDuty), Tunables.feedDuty);
-    Tunables.intakeDuty = dutyOrDefault(m_intakeDuty.get(Tunables.intakeDuty), Tunables.intakeDuty);
+    Tunables.feedDuty = copyDuty(m_feedDuty, Tunables.feedDuty);
+    Tunables.intakeDuty = copyDuty(m_intakeDuty, Tunables.intakeDuty);
     Tunables.antiJam = m_antiJam.get(Tunables.antiJam);
   }
 }
