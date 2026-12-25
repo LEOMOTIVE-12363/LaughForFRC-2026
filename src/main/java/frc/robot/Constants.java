@@ -43,10 +43,10 @@ public final class Constants {
 
     // ---- 电流保护 ----
     // 两台 Kraken 同时起步/六轮搓地转向很容易把 120A 主断路器顶掉。
-    // 实测 teleop 电池低至 7.71V：定子小幅提高到 80A 争取低速扭矩，供电限流保持 45A/侧不跟着上调。
-    // 若换好电池后仍频繁触顶供电限流，再按实测电流逐步调整，不能同时放开两项。
-    public static final double kStatorCurrentLimit = 80.0;
-    public static final double kSupplyCurrentLimit = 45.0;
+    // 实车反馈 80A 定子 / 45A 供电仍堵转：低速重载时 45A 供电限流先卡住扭矩。
+    // 提高到 100A 定子 / 55A 供电/侧（仍保留保护）：重点观察电压是否再跌破 10V、电机温度与断路器。
+    public static final double kStatorCurrentLimit = 100.0;
+    public static final double kSupplyCurrentLimit = 55.0;
 
     // ------------------------------------------------------------------
     // 自动：距离换算（这两个数必须标定，否则自动会走到错误的位置）

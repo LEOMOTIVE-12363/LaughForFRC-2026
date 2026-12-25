@@ -1,7 +1,9 @@
 package frc.robot.subsystems;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import frc.robot.Constants;
 import org.junit.jupiter.api.Test;
 
 /** 原地转向弧长换算和换头后的驾驶输入极性都是纯数学，单独拿出来测，不用碰硬件。 */
@@ -45,5 +47,18 @@ class DriveSubsystemTest {
     DriveSubsystem.DriveInputs leftTurn = DriveSubsystem.applyDriveDirection(-0.5, -0.4, true);
     assertEquals(0.5, leftTurn.forward(), kEpsilon);
     assertEquals(-0.4, leftTurn.turn(), kEpsilon, "换头后左推摇杆仍应逆时针左转");
+  }
+
+  @Test
+  void chassisCurrentLimitsRestoreTorqueAfterStallFeedback() {
+    assertTrue(
+        Constants.Drive.kStatorCurrentLimit >= 100.0,
+        "实车反馈 80A 定子 / 45A 供电仍堵转，定子上限至少到 100A");
+    assertTrue(
+        Constants.Drive.kSupplyCurrentLimit >= 55.0,
+        "低速堵转时供电限流是瓶颈，每侧至少到 55A 才提供更多扭矩");
+    assertTrue(
+        Constants.Drive.kSupplyCurrentLimit < Constants.Drive.kStatorCurrentLimit,
+        "供电保护仍应低于定子扭矩电流上限");
   }
 }
