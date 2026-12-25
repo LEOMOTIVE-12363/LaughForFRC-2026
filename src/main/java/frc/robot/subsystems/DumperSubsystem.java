@@ -169,7 +169,8 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   private void configureFeed() {
-    // 实车出现 feed 堵转并拖垮电池电压：恢复主从两颗 feed 各自的定子/供电限流。
+    // 实车带 50A/25A 限流时 feed 一直堵转无法送球：按用户要求关闭主从 feed 的定子/供电限流，
+    // 保留最大出力。失去电流保护后必须盯住电流、温度和电池电压，不能让球卡住硬推。
     var config = feedConfig(Constants.Dumper.kFeedLeaderInverted);
     checkConfig(
         "DumperSubsystem feed 主电机 (CAN " + Constants.Dumper.kFeedLeaderId + ")",
@@ -192,13 +193,16 @@ public class DumperSubsystem extends SubsystemBase {
     m_feedFollower.getStatorCurrent().setUpdateFrequency(20);
   }
 
-  /** 两颗 feed 都套用同一组独立限流；方向由参数决定，从电机的方向仍只由 Follower 对齐决定。 */
+  /** feed 使用不限制定子/供电电流的配置；方向由参数决定，从电机方向仍只由 Follower 对齐决定。 */
   private TalonFXConfiguration feedConfig(boolean inverted) {
     var config = baseConfig(inverted, NeutralModeValue.Brake);
-    config.CurrentLimits.StatorCurrentLimit = Constants.Dumper.kFeedStatorLimit;
-    config.CurrentLimits.StatorCurrentLimitEnable = true;
-    config.CurrentLimits.SupplyCurrentLimit = Constants.Dumper.kFeedSupplyLimit;
-    config.CurrentLimits.SupplyCurrentLimitEnable = true;
+    return disableFeedCurrentLimits(config);
+  }
+
+  /** 关闭 baseConfig 默认启用的 intake 限流；主从 feed 共用，抽成纯函数方便单测锁住。 */
+  static TalonFXConfiguration disableFeedCurrentLimits(TalonFXConfiguration config) {
+    config.CurrentLimits.StatorCurrentLimitEnable = false;
+    config.CurrentLimits.SupplyCurrentLimitEnable = false;
     return config;
   }
 

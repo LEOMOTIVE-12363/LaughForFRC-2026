@@ -370,11 +370,6 @@ public final class Constants {
     public static final double kShooterStatorLimit = 50.0;
     public static final double kShooterSupplyLimit = 30.0;
 
-    // feed 是一对 X44 同时出力：每颗定子 50A 限扭、供电 25A；两颗合起来最多约 50A 供电电流。
-    // 这是堵转后重新启用的保护上限，不是让它带堵转硬推的目标值。
-    public static final double kFeedStatorLimit = 50.0;
-    public static final double kFeedSupplyLimit = 25.0;
-
     public static final double kIntakeStatorLimit = 40.0;
     public static final double kIntakeSupplyLimit = 25.0;
   }

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import frc.robot.Constants;
 import org.junit.jupiter.api.Test;
 
@@ -57,12 +58,21 @@ class DumperSubsystemTest {
   }
 
   @Test
-  void feedHasPositiveProtectiveCurrentLimitsAndReducedDuty() {
-    assertTrue(Constants.Dumper.kFeedStatorLimit > 0.0, "feed 定子限流必须启用为正值");
-    assertTrue(Constants.Dumper.kFeedSupplyLimit > 0.0, "feed 供电限流必须启用为正值");
-    assertTrue(
-        Constants.Dumper.kFeedSupplyLimit < Constants.Dumper.kFeedStatorLimit,
-        "供电限流应低于定子限流，优先保护电池");
+  void feedCurrentLimitsAreDisabledForFullStallTorque() {
+    TalonFXConfiguration config = new TalonFXConfiguration();
+    config.CurrentLimits.StatorCurrentLimitEnable = true;
+    config.CurrentLimits.SupplyCurrentLimitEnable = true;
+
+    DumperSubsystem.disableFeedCurrentLimits(config);
+
+    assertFalse(
+        config.CurrentLimits.StatorCurrentLimitEnable, "实车要求关闭 feed 定子限流以提供最大堵转扭矩");
+    assertFalse(
+        config.CurrentLimits.SupplyCurrentLimitEnable, "实车要求同时关闭 feed 供电限流，避免限扭");
+  }
+
+  @Test
+  void feedDutyWasReducedFromTheOriginalValues() {
     assertTrue(
         Constants.Dumper.kFeedDuty > 0.0 && Constants.Dumper.kFeedDuty < 0.95,
         "堵转调参后正常送球占空比应从 0.95 下调且保持正向");
