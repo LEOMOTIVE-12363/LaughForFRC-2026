@@ -118,7 +118,6 @@ kAntiJamFeedDuty                  // 反卡球打开、还没到速时 feed 的�
 kShooterMinRps / kShooterMaxRps   // 飞轮目标转速输入的范围，越界的值会被夹回来
 kFeedDuty / kEjectFeedDuty        // 正常 / 往回发射时 feed 出力；堵转调参当前 0.70 / 0.55
 kPreSpinRps                       // 怠速必须低于各发射目标减到速容差；当前 15 rps
-kFeedStatorLimit / kFeedSupplyLimit // 每颗 feed 的独立限流；当前 50A 定子 / 25A 供电
 
 // Constants.Drive（自动要用）
 kDriveGearRatio / kWheelDiameterMeters   // 距离换算，必须标定
@@ -493,7 +492,7 @@ DebugDashboard；单位 V / A，电流按 20 Hz 更新，电压按 Phoenix 默�
 | `Connected` = false | CAN 断链：查 CAN 线、ID 冲突，或该电机没上电；输出照发，但电机不会动 |
 | 请求输出 ≠ 0 且 `Voltage` ≈ 0 | 输出没到电机：查电池 / 主断路器、使能状态和电机控制器 |
 | 请求输出 ≠ 0、`Voltage` ≈ 电池电压、机构不动 | 机械问题：堵转 / 卡球 / 传动脱开；对照电流确认 |
-| `SupplyCurrent` / `StatorCurrent` 持续顶到限流值 | 堵转或摩擦过大，先查机械卡球；feed 每颗限流 50A 定子 / 25A 供电，顶住时不要继续加大出力 |
+| `SupplyCurrent` / `StatorCurrent` 持续顶到限流值 | 堵转或摩擦过大，先查机械卡球；feed 主从的定子/供电限流已按实车要求关闭，没有电流封顶，持续堵转会快速过热或拉低电池电压 |
 | 电压正常但 `ShooterRps` 不涨 | 编码器 / 速度环问题（gear ratio、接线、增益） |
 
 每颗电机的 `getConfigurator().apply(...)` 都会检查状态码，失败时 Driver Station 报
@@ -630,12 +629,13 @@ error（带电机名和状态码）；`Shoot Only`、`Drive + Shoot` 和四套 `
 ## 10. 安全
 
 - 第一次上电前，**把机器人架起来**，手放急停旁边。
-- 堵转调参后的电流限制：底盘每侧 80A 定子 / 45A 供电；每颗 feed 50A 定子 / 25A 供电
-  （两颗合计最多约 50A 供电）；飞轮 50A/30A、intake 40A/25A。先查机械卡滞和电池，再小幅调限流。
+- 堵转调参后的电流限制：底盘每侧 80A 定子 / 45A 供电；飞轮 50A/30A、intake 40A/25A。
+  **feed 主从的定子与供电限流均关闭**：加入 50A/25A 限流后实车反馈仍然一直堵转，用户要求恢复
+  无限流以取得最大出力。失去过流保护后严禁长时间卡球硬推，必须盯住 feed 电流、温度与电池电压。
 - 2026-12-25 实测 teleop 电池电压最低 7.71V、多次跌破 10V：正常 feed 出力从 0.95 降到 0.70、
-  eject feed 从 0.70 降到 0.55，并恢复两颗 feed 的独立限流；怠速从 30 降到 15 rps，避免高于
-  shooter 目标 27 rps 时提前放行。上述是上车调试起点，改完必须看 `StatorCurrent` / `SupplyCurrent`
-  和电池电压重新确认，不能把限流顶住当成正常工作状态。
+  eject feed 从 0.70 降到 0.55；怠速从 30 降到 15 rps，避免高于 shooter 目标 27 rps 时提前放行。
+  这些仍是上车调试起点：若 0.70 无限流仍送球无力，再以 0.05 为步进回调 `kFeedDuty` 并同时看
+  `StatorCurrent` / `SupplyCurrent` 和电池电压，先排查机械阻力而不是继续长时间硬推。
 - `DumperSubsystem.stopAll()` 只负责把 Dumper 全部机构停掉；手柄 **B / Circle** 的应急全停绑定在
   `RobotContainer`，会同时停底盘和机构，并锁存到软件 E-Stop。必须按第 8 节的
   **Disable → 在 Elastic 清除 E-Stop → Enable** 才恢复；软件停止不等同于硬件急停。
