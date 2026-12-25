@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import frc.robot.Constants;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -39,5 +40,34 @@ class DumperSubsystemTest {
         0.0,
         DumperSubsystem.sanitizeShooterTargetRps(Double.POSITIVE_INFINITY),
         "无穷大不能进速度环");
+  }
+
+  @Test
+  void preSpinStaysBelowEveryFiringTargetsAtSpeedBand() {
+    double feedThreshold = Constants.Dumper.kShooterToleranceRps;
+    assertTrue(
+        Constants.Dumper.kPreSpinRps + feedThreshold < Constants.Dumper.kShooterRps,
+        "怠速不能让手动发射一开始就落在到速容差内");
+    assertTrue(
+        Constants.Dumper.kPreSpinRps + feedThreshold < Constants.Dumper.kEjectRps,
+        "怠速也不能让往回发射一开始就落在到速容差内");
+    assertTrue(
+        Constants.Dumper.kPreSpinRps + feedThreshold < Constants.Dumper.kAutoShooterRps,
+        "怠速也不能让固定自动发射一开始就落在到速容差内");
+  }
+
+  @Test
+  void feedHasPositiveProtectiveCurrentLimitsAndReducedDuty() {
+    assertTrue(Constants.Dumper.kFeedStatorLimit > 0.0, "feed 定子限流必须启用为正值");
+    assertTrue(Constants.Dumper.kFeedSupplyLimit > 0.0, "feed 供电限流必须启用为正值");
+    assertTrue(
+        Constants.Dumper.kFeedSupplyLimit < Constants.Dumper.kFeedStatorLimit,
+        "供电限流应低于定子限流，优先保护电池");
+    assertTrue(
+        Constants.Dumper.kFeedDuty > 0.0 && Constants.Dumper.kFeedDuty < 0.95,
+        "堵转调参后正常送球占空比应从 0.95 下调且保持正向");
+    assertTrue(
+        Constants.Dumper.kEjectFeedDuty > 0.0 && Constants.Dumper.kEjectFeedDuty < 0.70,
+        "往回发射占空比应下调且保持正向");
   }
 }
