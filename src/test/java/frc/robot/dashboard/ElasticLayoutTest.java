@@ -16,7 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Elastic 布局文件（{@code src/main/deploy/elastic-layout-1219.json}）的结构校验。
+ * Elastic 布局文件（{@code src/main/deploy/elastic-layout-1225.json}）的结构校验。
  *
  * <p>Elastic 2026.1.1 读布局时类型卡得很死：控件的 {@code x / y / width / height} 和滑条的
  * {@code min_value / max_value} 必须是 JSON <b>浮点数</b>，写成整数会被当成没有——位置回退成 0、
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 class ElasticLayoutTest {
 
   /** Gradle 跑测试时的工作目录就是工程根。 */
-  private static final Path kLayoutPath = Path.of("src/main/deploy/elastic-layout-1219.json");
+  private static final Path kLayoutPath = Path.of("src/main/deploy/elastic-layout-1225.json");
 
   private static final int kGridSize = 128;
 
@@ -177,6 +177,45 @@ class ElasticLayoutTest {
     assertHasWidget("ComboBox Chooser", "/SmartDashboard/Controller Layout");
     assertHasWidget("Number Slider", "/Dashboard/Auto/Setpoint/DriveDistanceMeters");
     assertHasNumericInput("/Dashboard/Auto/Setpoint/ShooterRps");
+  }
+
+  @Test
+  void trenchAutoCalibrationReadoutsAreOnTheLayoutAndReadOnly() throws IOException {
+    assertHasWidget("Large Text Display", "/Drive/LeftMeters");
+    assertHasWidget("Large Text Display", "/Drive/RightMeters");
+    assertHasWidget("Boolean Box", "/Dashboard/Shooter/AtSpeed");
+
+    for (String topic : new String[] {"/Drive/LeftMeters", "/Drive/RightMeters"}) {
+      Widget widget =
+          widgets().stream()
+              .filter(w -> topic.equals(w.topic()))
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("布局里要有只读里程显示：" + topic));
+      JsonNode properties = widget.container().path("properties");
+      assertEquals(
+          "Large Text Display", widget.type(), topic + "：必须用纯只读 Large Text Display");
+      assertEquals("double", properties.path("data_type").asText(), topic + "：里程是 double 类型");
+      assertTrue(
+          !properties.path("show_submit_button").asBoolean(false),
+          topic + "：只读遥测不能开提交按钮（Text Display 按回车会往 NT 回写）");
+    }
+  }
+
+  @Test
+  void deployContainsOnlyCurrentDatedElasticLayout() throws IOException {
+    List<String> layouts;
+    try (var paths = Files.list(Path.of("src/main/deploy"))) {
+      layouts =
+          paths
+              .map(p -> p.getFileName().toString())
+              .filter(name -> name.startsWith("elastic-layout-"))
+              .sorted()
+              .toList();
+    }
+    assertEquals(
+        List.of("elastic-layout-1225.json"),
+        layouts,
+        "deploy 里只能保留当前日期命名的布局文件，改名后旧日期文件不能并存");
   }
 
   @Test

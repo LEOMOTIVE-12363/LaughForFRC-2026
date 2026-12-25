@@ -42,7 +42,7 @@ public class Robot extends TimedRobot {
   @Override
   public void robotInit() {
     // 让 Elastic 能通过 "Load Layout From Robot" (Ctrl+D) 拉取 deploy 里的布局文件。
-    // 布局文件放在 src/main/deploy/elastic-layout-1219.json，改布局不用重新编译。
+    // 布局文件放在 src/main/deploy/elastic-layout-1225.json，改布局不用重新编译。
     WebServer.start(5800, Filesystem.getDeployDirectory().getPath());
   }
 
