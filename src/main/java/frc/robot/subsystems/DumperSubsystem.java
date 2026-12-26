@@ -21,7 +21,7 @@ import frc.robot.Tunables;
 import java.util.function.DoubleSupplier;
 
 /**
- * Dumper：intake roller（收球）+ 两颗 feed（送球）+ 一颗主 roller（发射轮）。
+ * Dumper：intake X44（收球）+ feed 主、从电机均 X60（送球）+ shooter X44（发射轮）。
  *
  * <p>策略：
  *
@@ -39,7 +39,10 @@ import java.util.function.DoubleSupplier;
 public class DumperSubsystem extends SubsystemBase {
 
   private final TalonFX m_intake = new TalonFX(Constants.Dumper.kIntakeId);
+  /** feed 主电机：Kraken X60（CAN 4），直接接收 DutyCycleOut。 */
   private final TalonFX m_feedLeader = new TalonFX(Constants.Dumper.kFeedLeaderId);
+
+  /** feed 从电机：Kraken X60（CAN 5），只通过 Follower 请求跟随同型号的 CAN 4 主电机输出。 */
   private final TalonFX m_feedFollower = new TalonFX(Constants.Dumper.kFeedFollowerId);
   private final TalonFX m_shooter = new TalonFX(Constants.Dumper.kShooterId);
 
@@ -51,7 +54,8 @@ public class DumperSubsystem extends SubsystemBase {
   /**
    * feed 跟随电机的请求。
    *
-   * <p>存下来是为了每个周期重发：follower 单独掉电重启后会丢失控制请求，
+   * <p>由 X60 follower 跟随 X60 leader。存下来是为了每个周期重发：
+   * follower 单独掉电重启后会丢失控制请求，
    * 不重发的话它就一直不转，直到重启机器人程序。
    */
   private final Follower m_feedFollowerRequest =
@@ -193,7 +197,10 @@ public class DumperSubsystem extends SubsystemBase {
     m_feedFollower.getStatorCurrent().setUpdateFrequency(20);
   }
 
-  /** feed 使用不限制定子/供电电流的配置；方向由参数决定，从电机方向仍只由 Follower 对齐决定。 */
+  /**
+   * feed 使用不限制定子/供电电流的配置；leader 方向由参数决定，follower 仍只由
+   * Follower 对齐决定。
+   */
   private TalonFXConfiguration feedConfig(boolean inverted) {
     var config = baseConfig(inverted, NeutralModeValue.Brake);
     return disableFeedCurrentLimits(config);
