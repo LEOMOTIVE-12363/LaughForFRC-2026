@@ -225,9 +225,12 @@ public final class Constants {
   }
 
   /**
-   * Dumper 机构：一颗 intake roller、两颗 feed、一颗主 roller（发射轮），全部为 Kraken X44。
+   * Dumper 机构：intake（X44）、feed 主电机（X60）+ feed 从电机（X44）、shooter（X44），
+   * 均为 TalonFX。
    *
-   * <p>底盘才是两颗 Kraken X60；这里的四颗机构电机都是 TalonFX 控制的 X44（Phoenix 6）。
+   * <p>2026-12-26 用户确认 feed 改为 Kraken X60 作 leader、Kraken X44 作 follower。因此全车为：
+   * 底盘左右各一颗 X60（CAN 1、2），Dumper 的 feed leader 也是 X60（CAN 4）；intake（CAN 3）、
+   * feed follower（CAN 5）和 shooter（CAN 6）是 X44。模型变化只涉及 feed 主电机，所有 ID 不变。
    */
   public static final class Dumper {
     private Dumper() {}
@@ -243,10 +246,10 @@ public final class Constants {
     public static final boolean kFeedLeaderInverted = false;
 
     /**
-     * 两颗 feed 电机是否镜像安装（同一根轴上左右对置）。
+     * feed 的 X44 从电机是否相对 X60 主电机镜像安装（同一根轴上左右对置）。
      *
      * <p>镜像装 -> true（跟随电机反向）；同向同轴 -> false。
-     * 判断方法：手动给两颗电机 +0.1 输出，看是否把球往同一个方向送。
+     * 判断方法：给 X60 leader 正输出，看 X44 follower 是否把球往同一个方向送。
      */
     public static final boolean kFeedFollowerOpposed = false;
 
@@ -286,8 +289,8 @@ public final class Constants {
     /**
      * 目标转速，单位：转/秒（rps），指机构侧（考虑 gear ratio 之后）的转速。
      *
-     * <p>1 rps = 60 rpm。上层四颗已经换成 <b>Kraken X44</b>，空载 7758 rpm ≈ 129 rps，
-     * 所以 65 rps 约占空载的 50%，余量充足；具体值仍要场上打靶确定。
+     * <p>1 rps = 60 rpm。shooter 是 <b>Kraken X44</b>，空载 7758 rpm ≈ 129 rps；
+     * 具体目标仍要场上打靶确定。
      */
     public static final double kShooterRps = 27.0;
 
@@ -363,9 +366,11 @@ public final class Constants {
     public static final double kShooterKd = 0.0;
 
     // ---- 电流保护 ----
-    // 上层四颗是 Kraken X44，不是 X60：
+    // intake、feed follower、shooter 是 Kraken X44；feed leader 是 Kraken X60，
+    // 但两颗 feed 的限流均关闭：
     //   堵转 279 A / 堵转扭矩 4.11 N·m / 峰值功率 823 W
-    // 同样的电流数字对 X44 来说比 X60 更"狠"，所以整体降一档，避免过热和掉压。
+    // 同样的电流数字对 X44 来说比 X60 更"狠"，所以 intake / shooter 保持较低的保护值，
+    // 避免过热和掉压。
     // 如果实测不烫、不 brownout，可以每次加 5 A 往上试。
     public static final double kShooterStatorLimit = 50.0;
     public static final double kShooterSupplyLimit = 30.0;
