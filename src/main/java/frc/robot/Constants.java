@@ -225,12 +225,12 @@ public final class Constants {
   }
 
   /**
-   * Dumper 机构：intake（X44）、feed 主电机（X60）+ feed 从电机（X44）、shooter（X44），
+   * Dumper 机构：intake（X44）、feed 主电机（X60）+ feed 从电机（X60）、shooter（X44），
    * 均为 TalonFX。
    *
-   * <p>2026-12-26 用户确认 feed 改为 Kraken X60 作 leader、Kraken X44 作 follower。因此全车为：
-   * 底盘左右各一颗 X60（CAN 1、2），Dumper 的 feed leader 也是 X60（CAN 4）；intake（CAN 3）、
-   * feed follower（CAN 5）和 shooter（CAN 6）是 X44。模型变化只涉及 feed 主电机，所有 ID 不变。
+   * <p>2026-12-26 用户确认 feed 改为双 Kraken X60：CAN 4 是 leader、CAN 5 是 follower。因此全车为：
+   * 底盘左右各一颗 X60（CAN 1、2），Dumper 的 feed leader / follower 也都是 X60（CAN 4、5）；
+   * intake（CAN 3）和 shooter（CAN 6）仍是 X44。所有 CAN ID 保持不变。
    */
   public static final class Dumper {
     private Dumper() {}
@@ -246,10 +246,10 @@ public final class Constants {
     public static final boolean kFeedLeaderInverted = false;
 
     /**
-     * feed 的 X44 从电机是否相对 X60 主电机镜像安装（同一根轴上左右对置）。
+     * feed 的 X60 从电机是否相对 X60 主电机镜像安装（同一根轴上左右对置）。
      *
      * <p>镜像装 -> true（跟随电机反向）；同向同轴 -> false。
-     * 判断方法：给 X60 leader 正输出，看 X44 follower 是否把球往同一个方向送。
+     * 判断方法：给 CAN 4 leader 正输出，看 CAN 5 follower 是否把球往同一个方向送。
      */
     public static final boolean kFeedFollowerOpposed = false;
 
@@ -366,8 +366,7 @@ public final class Constants {
     public static final double kShooterKd = 0.0;
 
     // ---- 电流保护 ----
-    // intake、feed follower、shooter 是 Kraken X44；feed leader 是 Kraken X60，
-    // 但两颗 feed 的限流均关闭：
+    // intake 与 shooter 是 Kraken X44；feed 主从都是 Kraken X60，但两颗 feed 的限流均关闭：
     //   堵转 279 A / 堵转扭矩 4.11 N·m / 峰值功率 823 W
     // 同样的电流数字对 X44 来说比 X60 更"狠"，所以 intake / shooter 保持较低的保护值，
     // 避免过热和掉压。

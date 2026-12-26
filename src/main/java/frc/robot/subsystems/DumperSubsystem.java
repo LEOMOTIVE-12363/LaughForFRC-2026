@@ -21,7 +21,7 @@ import frc.robot.Tunables;
 import java.util.function.DoubleSupplier;
 
 /**
- * Dumper：intake X44（收球）+ feed 主电机 X60 / 从电机 X44（送球）+ shooter X44（发射轮）。
+ * Dumper：intake X44（收球）+ feed 主、从电机均 X60（送球）+ shooter X44（发射轮）。
  *
  * <p>策略：
  *
@@ -42,7 +42,7 @@ public class DumperSubsystem extends SubsystemBase {
   /** feed 主电机：Kraken X60（CAN 4），直接接收 DutyCycleOut。 */
   private final TalonFX m_feedLeader = new TalonFX(Constants.Dumper.kFeedLeaderId);
 
-  /** feed 从电机：Kraken X44（CAN 5），只通过 Follower 请求跟随 X60 主电机的输出。 */
+  /** feed 从电机：Kraken X60（CAN 5），只通过 Follower 请求跟随同型号的 CAN 4 主电机输出。 */
   private final TalonFX m_feedFollower = new TalonFX(Constants.Dumper.kFeedFollowerId);
   private final TalonFX m_shooter = new TalonFX(Constants.Dumper.kShooterId);
 
@@ -54,7 +54,7 @@ public class DumperSubsystem extends SubsystemBase {
   /**
    * feed 跟随电机的请求。
    *
-   * <p>由 X44 follower 跟随 X60 leader。存下来是为了每个周期重发：
+   * <p>由 X60 follower 跟随 X60 leader。存下来是为了每个周期重发：
    * follower 单独掉电重启后会丢失控制请求，
    * 不重发的话它就一直不转，直到重启机器人程序。
    */
@@ -180,7 +180,7 @@ public class DumperSubsystem extends SubsystemBase {
         "DumperSubsystem feed 主电机 (CAN " + Constants.Dumper.kFeedLeaderId + ")",
         m_feedLeader.getConfigurator().apply(config));
 
-    // X44 follower 的方向完全由 MotorAlignmentValue 决定，所以这里故意保持 inverted = false，
+    // follower 的方向完全由 MotorAlignmentValue 决定，所以这里故意保持 inverted = false，
     // 避免"反转 + Opposed"叠成两倍反转。不能复用 leader 的配置对象：kFeedLeaderInverted
     // 一改成 true，follower 就会被错误地一起反转。
     var followerConfig = feedConfig(false);
@@ -198,7 +198,7 @@ public class DumperSubsystem extends SubsystemBase {
   }
 
   /**
-   * feed 使用不限制定子/供电电流的配置；X60 leader 方向由参数决定，X44 follower 仍只由
+   * feed 使用不限制定子/供电电流的配置；leader 方向由参数决定，follower 仍只由
    * Follower 对齐决定。
    */
   private TalonFXConfiguration feedConfig(boolean inverted) {

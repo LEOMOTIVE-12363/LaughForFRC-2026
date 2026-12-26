@@ -1,6 +1,6 @@
 # LaughForFRC-2026 · FRC 6303 LEOMOTIVE
 
-FRC 手动代码：六轮差速 + Dumper（收球 / 发射）。Java + WPILib 2026 命令式框架 + Phoenix 6。底盘左右各一颗 Kraken X60；Dumper 为 intake X44、feed 主电机 X60、feed 从电机 X44、shooter X44，全部为 TalonFX。
+FRC 手动代码：六轮差速 + Dumper（收球 / 发射）。Java + WPILib 2026 命令式框架 + Phoenix 6。底盘左右各一颗 Kraken X60；Dumper 为 intake X44、feed 主从双 Kraken X60、shooter X44，全部为 TalonFX。
 
 ```
 src/main/java/frc/robot/
@@ -103,9 +103,9 @@ kInvertTurn                      // 左右转反了 -> true（自动的转向也
 
 // Constants.Dumper
 kIntakeId / kFeedLeaderId / kFeedFollowerId / kShooterId  // 当前为 3 / 4 / 5 / 6
-kIntake/kShooter/feedFollower = Kraken X44；feedLeader(CAN 4) = Kraken X60  // 2026-12-26 硬件
+kIntake/kShooter = Kraken X44；feedLeader(CAN 4)/feedFollower(CAN 5) = 双 Kraken X60  // 2026-12-26 硬件
 kIntakeInverted / kFeedLeaderInverted / kShooterInverted  // 当前 shooter = true
-kFeedFollowerOpposed              // X44 follower 相对 X60 leader 同向 -> false（当前）；镜像安装才用 true
+kFeedFollowerOpposed              // X60 follower 相对 X60 leader 同向 -> false（当前）；镜像安装才用 true
 kShooterGearRatio                 // 电机转 N 圈 roller 转 1 圈就填 N；留 1.0 也能用，见下面的说明
 kShooterRps                       // 正常发射，打靶定出来的目标转速
 
@@ -177,8 +177,8 @@ m_shooter.setControl(m_velocity.withVelocity(targetRps));  // 单位：转/秒
 1. **架空**：机器人上架子，轮子离地。
 2. **只测底盘**：前进、后退、左转、右转，四个方向都对，再下地。
 3. **单独测 intake**：按住 LT，确认 roller 往"吞球"方向转，且球能进去。
-4. **单独测 feed**：确认 X60 leader 与 X44 follower 是同向送球（`kFeedFollowerOpposed` 对不对）。
-   Follower 是开环跟随 leader 的占空比，不是独立速度环；两种电机空载转速不同，若刚性同轴注意是否互相拖拽/顶牛。
+4. **单独测 feed**：确认双 X60 的 leader（CAN 4）与 follower（CAN 5）是同向送球（`kFeedFollowerOpposed` 对不对）。
+   Follower 是开环跟随 leader 的占空比，不是独立速度环；同型号双 X60 也应确认接线后没有互相顶牛。
 5. **单独测主 roller**：按住 RT（或先按 X 预起速），看转速能不能稳定在 `kShooterRps` 附近。
 6. **合起来打靶**：按住 RT，注意听"先上速、再送球"的节奏；如果球被压扁/卡住，
    把 `kFeedDuty` 从 0.95 降到 0.7 试，或者在 Elastic 上打开 Anti-Jam（第 8 节）。
@@ -635,7 +635,7 @@ error（带电机名和状态码）；`Shoot Only`、`Drive + Shoot` 和四套 `
   飞轮 50A/30A、intake 40A/25A。底盘仍保留过流保护，不能继续无上限放大；测试时盯住实时
   `StatorCurrent` / `SupplyCurrent`、电池电压与电机温度，若供电限流长期顶住或电压跌破 10V，
   应检查电池、主回路与机械阻力，而不是继续上调限流。
-  **feed 主（Kraken X60）从（Kraken X44）的定子与供电限流均关闭**：加入 50A/25A 限流后实车反馈仍然一直堵转，用户要求恢复
+  **feed 主从双 Kraken X60 的定子与供电限流均关闭**：加入 50A/25A 限流后实车反馈仍然一直堵转，用户要求恢复
   无限流以取得最大出力。失去过流保护后严禁长时间卡球硬推，必须盯住 feed 电流、温度与电池电压。
 - 2026-12-25 实测 teleop 电池电压最低 7.71V、多次跌破 10V：正常 feed 出力从 0.95 降到 0.70、
   eject feed 从 0.70 降到 0.55；怠速从 30 降到 15 rps，避免高于 shooter 目标 27 rps 时提前放行。
